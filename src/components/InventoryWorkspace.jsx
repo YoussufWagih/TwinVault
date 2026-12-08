@@ -52,7 +52,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
 
   const itemById = useMemo(() => Object.fromEntries(items.map(x => [x.id, x])), [items]);
   const locationById = useMemo(() => Object.fromEntries(locations.map(x => [x.id, x])), [locations]);
-  const totalUnits = balances.reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+  const itemsInStock = new Set(balances.filter(row => Number(row.quantity || 0) > 0).map(row => row.itemId)).size;
   const stockByItem = balances.reduce((totals, row) => {
     totals[row.itemId] = (totals[row.itemId] || 0) + Number(row.quantity || 0);
     return totals;
@@ -158,7 +158,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {[
             [t('Catalog items', 'الأصناف'), items.length],
-            [t('Total units on hand', 'إجمالي الوحدات المتاحة'), totalUnits.toLocaleString()],
+            [t('Items in stock', 'أصناف متوفرة'), itemsInStock.toLocaleString()],
             [t('Storage locations', 'مواقع التخزين'), locations.length],
             [t('Low-stock alerts', 'تنبيهات انخفاض المخزون'), lowStock.length],
           ].map(([title, value]) => <div key={title} className={panel}><div className="text-xs text-slate-400">{title}</div><div className="mt-2 text-2xl font-bold text-white">{value}</div></div>)}
