@@ -1550,6 +1550,9 @@ setOrganizationError('');
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           
           {/* Hero / Header */}
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
+            {t('Prototype notice: this directory currently contains sample profiles and locally previewed entries only. It is not a live, verified public supplier database.', 'تنبيه النموذج الأولي: يحتوي هذا الدليل حاليًا على ملفات تعريف تجريبية وإدخالات معاينة محلية فقط، وليس قاعدة بيانات عامة مباشرة للموردين الموثقين.')}
+          </div>
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
@@ -1844,56 +1847,34 @@ setOrganizationError('');
                 )}
               </div>
 
-              {/* RIGHT: Original Paper Scan Mockup */}
+              {/* Original source document: never fabricate a scan preview. */}
               <div className="space-y-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                  <FileText className="w-4 h-4" /> Original Physical Paper Scan (OCR Source)
+                  <FileText className="w-4 h-4" /> {t('Original source document', 'المستند الأصلي')}
                 </h3>
-                <div className="bg-amber-50 text-slate-900 rounded-xl p-6 border-2 border-amber-200/80 shadow-inner font-serif relative overflow-hidden">
-                  {/* Archival Stamp */}
-                  <div className="absolute top-4 right-4 border-2 border-red-700/70 text-red-700/80 px-2.5 py-1 rounded text-[10px] font-sans font-bold uppercase tracking-widest rotate-6">
-                    CUSTOMS CLEARED • ARCHIVED
+                {documents.some((doc) => doc.invoice_id === selectedRecord.dbId) ? (
+                  <div className="rounded-xl border border-slate-700 bg-slate-950 p-5 space-y-3">
+                    <p className="text-sm text-slate-200">
+                      {documents.find((doc) => doc.invoice_id === selectedRecord.dbId)?.original_filename}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadDocument(documents.find((doc) => doc.invoice_id === selectedRecord.dbId).id)}
+                      className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" /> {t('Download original file', 'تنزيل الملف الأصلي')}
+                    </button>
                   </div>
-
-                  <div className="border-b-2 border-slate-300 pb-3 mb-4">
-                    <div className="text-xs font-sans uppercase tracking-widest text-slate-500">{t('Commercial Invoice & Spec Sheet', 'فاتورة تجارية وورقة مواصفات')}</div>
-                    <div className="text-xl font-bold mt-1">{selectedRecord.firmName}</div>
-                    <div className="text-xs font-sans text-slate-600">{selectedRecord.firmLocation}</div>
-                  </div>
-
-                  <div className="space-y-2 text-xs font-sans">
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Invoice Ref:</span>
-                      <span className="font-mono font-bold">{selectedRecord.id}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Date:</span>
-                      <span>{selectedRecord.date}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">{t('Supplier Factory:', 'مصنع المورد:')}</span>
-                      <span className="bg-yellow-200/70 px-1 font-semibold">{selectedRecord.factory}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Material:</span>
-                      <span className="bg-yellow-200/70 px-1 font-semibold">{selectedRecord.material}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">{t('Total Net Amount:', 'إجمالي المبلغ الصافي:')}</span>
-                      <span className="font-bold">${selectedRecord.netSpend.toLocaleString()}</span>
-                    </div>
-                  </div>
-
-                  {/* Handwritten / OCR Extracted Note */}
-                  <div className="mt-5 pt-3 border-t border-dashed border-slate-400">
-                    <div className="text-[11px] font-sans font-bold text-slate-500 uppercase mb-1">
-                      Handwritten & OCR Extracted Notes:
-                    </div>
-                    <p className="text-sm italic text-blue-900 bg-blue-100/50 p-2.5 rounded border border-blue-200">
-                      "{selectedRecord.ocrNotes}"
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/70 p-5 space-y-2">
+                    <p className="text-sm font-semibold text-slate-200">
+                      {t('No original file is linked to this invoice yet.', 'لا يوجد ملف أصلي مرتبط بهذه الفاتورة حتى الآن.')}
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-400">
+                      {t('Uploaded files remain available in the Private invoice files section. The original scan preview will appear here once document-to-invoice linking is implemented.', 'تظل الملفات المرفوعة متاحة في قسم ملفات الفواتير الخاصة. ستظهر معاينة المستند هنا بعد تنفيذ ربط الملفات بالفواتير.')}
                     </p>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           </div>
@@ -1929,10 +1910,10 @@ setOrganizationError('');
               <div className="text-xs font-bold uppercase tracking-wider text-rose-300">Will remain private</div>
               <p className="text-sm text-slate-200">Buyer names, factory names and contacts, SKU, invoice notes, tags, unit costs, net spend, and margins.</p>
             </div>
-            <p className="text-xs text-amber-200">Prototype notice: this review is a safer demo workflow, not a security boundary. Do not enter real confidential data until authentication and server-side isolation are implemented.</p>
+            <p className="text-xs text-amber-200">Prototype notice: approving this preview only changes this browser session's local sample directory. Nothing is sent to a public database or published online.</p>
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
               <button type="button" onClick={() => setPendingPublish(null)} className="px-4 py-2.5 rounded-xl border border-slate-600 text-slate-200 hover:bg-slate-800">Cancel</button>
-              <button type="button" onClick={() => handleSyncToPublic(pendingPublish)} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Approve and publish</button>
+              <button type="button" onClick={() => handleSyncToPublic(pendingPublish)} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Approve local preview only</button>
             </div>
           </div>
         </div>
