@@ -341,6 +341,9 @@ setOrganizationError('');
   // Private records start empty. Demo invoices must never be presented as a signed-in
   // company's real records; the next integration step will load these through the API.
   const [privateRecords, setPrivateRecords] = useState([]);
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [invoiceLoadError, setInvoiceLoadError] = useState('');
+  const [invoiceReloadKey, setInvoiceReloadKey] = useState(0);
   const [vaultQuery, setVaultQuery] = useState('');
   const [vaultFilter, setVaultFilter] = useState('all'); // all | synced | private | 2026 | 2025
   const [selectedRecord, setSelectedRecord] = useState(null);
@@ -355,6 +358,77 @@ setOrganizationError('');
   const [internshipsOnly, setInternshipsOnly] = useState(false);
   const [selectedFirm, setSelectedFirm] = useState(null);
   const [dossierActionMsg, setDossierActionMsg] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadInvoices = async () => {
+      if (!session?.access_token || !selectedOrganizationId) {
+        setPrivateRecords([]);
+        setSelectedRecord(null);
+        setInvoiceLoading(false);
+        setInvoiceLoadError('');
+        return;
+      }
+
+      setInvoiceLoading(true);
+      setInvoiceLoadError('');
+      setPrivateRecords([]);
+      setSelectedRecord(null);
+
+      try {
+        const result = await apiRequest(
+          `/api/v1/invoices?organizationId=${encodeURIComponent(selectedOrganizationId)}`,
+          { accessToken: session.access_token }
+        );
+
+        if (cancelled) return;
+
+        const records = (result.invoices || []).map((row) => {
+          const date = row.invoice_date || row.created_at?.slice(0, 10) || '';
+          return {
+            id: row.invoice_number || row.id,
+            dbId: row.id,
+            date,
+            year: date ? date.slice(0, 4) : '',
+            buyer: row.buyer_name || '',
+            factory: row.factory_name || row.supplier_name || '',
+            factoryRegion: row.factory_region || '',
+            material: row.material || '',
+            sku: row.sku || '',
+            unitCost: Number(row.unit_cost ?? 0),
+            netSpend: Number(row.net_spend ?? 0),
+            margin: Number(row.margin_percent ?? 0),
+            capacity: row.capacity || '',
+            tags: row.private_tags || [],
+            ocrNotes: row.ocr_notes || '',
+            firmName: row.supplier_name || row.factory_name || '',
+            firmLocation: row.factory_region || '',
+            industry: row.industry || '',
+            certifications: row.certifications || [],
+            internships: row.internships || [],
+            // Publication persistence is not integrated yet; never infer that a
+            // record is public just because it exists in the private invoice table.
+            syncedToPublic: false,
+          };
+        });
+
+        setPrivateRecords(records);
+      } catch (error) {
+        if (!cancelled) {
+          setInvoiceLoadError(error.message || 'Could not load private invoices.');
+        }
+      } finally {
+        if (!cancelled) setInvoiceLoading(false);
+      }
+    };
+
+    loadInvoices();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.access_token, selectedOrganizationId, invoiceReloadKey]);
 
   // --------------------------------------------------------------------------
   // APP 1: Filtered Records & KPIs
@@ -745,7 +819,7 @@ setOrganizationError('');
                 {t('Single-Tenant Private Archive', 'أرشيف خاص بالشركة')}
               </h1>
               <p className="text-sm text-slate-400 mt-0.5">
-                {t('Your company records will appear here once database access is connected.', 'ستظهر سجلات شركتك هنا بعد ربط قاعدة البيانات.')}
+                {t('Your organization’s private invoice records are loaded from its database.', 'يتم تحميل فواتير مؤسستك الخاصة من قاعدة بياناتها.')}
               </p>
             </div>
             <button
@@ -767,7 +841,7 @@ setOrganizationError('');
                 <FileText className="w-4 h-4 text-indigo-400" />
               </div>
               <div className="text-2xl font-bold text-white mt-2">{vaultKPIs.totalRecords}</div>
-              <div className="text-xs text-slate-500 mt-1">{t('Database connection pending', 'بانتظار ربط قاعدة البيانات')}</div>
+              <div className="text-xs text-slate-500 mt-1">{t('Private database records', 'سجلات قاعدة البيانات الخاصة')}</div>
             </div>
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
@@ -862,10 +936,30 @@ setOrganizationError('');
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80 text-sm">
-                  {filteredPrivateRecords.length === 0 ? (
+                  {invoiceLoading ? (
                     <tr>
                       <td colSpan={8} className="py-12 text-center text-slate-400">
-                        No matching records found. Try searching "قطن", "Cotton", "Nordstrom", or clear filters.
+                        <Loader2 className="w-5 h-5 animate-spin inline-block me-2" />
+                        {t('Loading private invoices...', 'جارٍ تحميل الفواتير الخاصة...')}
+                      </td>
+                    </tr>
+                  ) : invoiceLoadError ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center">
+                        <p role="alert" className="text-sm text-red-400 mb-3">{invoiceLoadError}</p>
+                        <button
+                          type="button"
+                          onClick={() => setInvoiceReloadKey((key) => key + 1)}
+                          className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                        >
+                          {t('Retry loading invoices', 'إعادة تحميل الفواتير')}
+                        </button>
+                      </td>
+                    </tr>
+                  ) : filteredPrivateRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                        {t('No invoices found for this workspace yet.', 'لا توجد فواتير في مساحة العمل هذه حتى الآن.')}
                       </td>
                     </tr>
                   ) : (
