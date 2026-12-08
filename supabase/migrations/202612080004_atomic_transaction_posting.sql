@@ -56,8 +56,8 @@ begin
     if tx.destination_location_id is null then
       raise exception 'Select the receiving location before posting a purchase' using errcode = '22023';
     end if;
-    select partner_type into partner_type
-    from public.business_partners
+    select p.partner_type into partner_type
+    from public.business_partners p
     where id = tx.partner_id and organization_id = tx.organization_id and is_active;
     if tx.partner_id is null or partner_type is null or partner_type not in ('supplier','both') then
       raise exception 'A valid active supplier is required' using errcode = '22023';
