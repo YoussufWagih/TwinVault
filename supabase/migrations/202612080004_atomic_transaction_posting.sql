@@ -17,7 +17,6 @@ declare
   line_count integer := 0;
   movement_count integer := 0;
   required_location uuid;
-  signed_quantity numeric(18,4);
 begin
   if (select auth.uid()) is null then
     raise exception 'Authentication required' using errcode = '42501';
@@ -58,7 +57,7 @@ begin
     end if;
     select p.partner_type into partner_type
     from public.business_partners p
-    where id = tx.partner_id and organization_id = tx.organization_id and is_active;
+    where p.id = tx.partner_id and p.organization_id = tx.organization_id and p.is_active;
     if tx.partner_id is null or partner_type is null or partner_type not in ('supplier','both') then
       raise exception 'A valid active supplier is required' using errcode = '22023';
     end if;
@@ -72,9 +71,9 @@ begin
     if tx.source_location_id is null then
       raise exception 'Select the dispatch location before posting a sale' using errcode = '22023';
     end if;
-    select partner_type into partner_type
-    from public.business_partners
-    where id = tx.partner_id and organization_id = tx.organization_id and is_active;
+    select p.partner_type into partner_type
+    from public.business_partners p
+    where p.id = tx.partner_id and p.organization_id = tx.organization_id and p.is_active;
     if tx.partner_id is null or partner_type is null or partner_type not in ('customer','both') then
       raise exception 'A valid active customer is required' using errcode = '22023';
     end if;
