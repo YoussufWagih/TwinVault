@@ -34,8 +34,8 @@ begin
     raise exception 'Invalid transaction type' using errcode = '22023';
   end if;
 
-  if jsonb_typeof(input_lines) <> 'array' or jsonb_array_length(input_lines) < 1
-    or jsonb_array_length(input_lines) > 200 then
+  if input_lines is null or jsonb_typeof(input_lines) <> 'array'
+    or jsonb_array_length(input_lines) < 1 or jsonb_array_length(input_lines) > 200 then
     raise exception 'A transaction must contain between 1 and 200 lines' using errcode = '22023';
   end if;
 
