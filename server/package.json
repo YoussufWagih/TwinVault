@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "tsx watch src/index.js",
     "start": "node src/index.js",
-    "check": "node --check src/index.js && node --check src/supabase.js && node --check src/middleware/auth.js && node --check src/routes/organizations.js && node --check src/routes/invoices.js"
+    "check": "node --check src/index.js && node --check src/supabase.js && node --check src/middleware/auth.js && node --check src/routes/organizations.js && node --check src/routes/invoices.js && node --check src/routes/documents.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.89.0",
