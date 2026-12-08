@@ -1,0 +1,220 @@
+import { Router } from 'express';
+import { z } from 'zod';
+
+const router = Router();
+const organizationIdSchema = z.string().uuid();
+
+const partnerSchema = z.object({
+  organizationId: organizationIdSchema,
+  name: z.string().trim().min(1).max(200),
+  partnerType: z.enum(['supplier', 'customer', 'both']),
+  email: z.string().email().max(254).optional().nullable(),
+  phone: z.string().max(50).optional().nullable(),
+  address: z.string().max(500).optional().nullable(),
+  taxIdentifier: z.string().max(100).optional().nullable(),
+  notes: z.string().max(5000).optional().nullable(),
+});
+
+const itemSchema = z.object({
+  organizationId: organizationIdSchema,
+  sku: z.string().trim().max(100).optional().nullable(),
+  name: z.string().trim().min(1).max(200),
+  itemType: z.enum(['raw_material', 'finished_good', 'traded_good']),
+  baseUnit: z.string().trim().min(1).max(32),
+  description: z.string().max(2000).optional().nullable(),
+  reorderLevel: z.number().finite().nonnegative().optional(),
+});
+
+const locationSchema = z.object({
+  organizationId: organizationIdSchema,
+  name: z.string().trim().min(1).max(160),
+  locationType: z.enum(['warehouse', 'factory', 'retail', 'port', 'other']).optional(),
+  address: z.string().max(500).optional().nullable(),
+});
+
+const transactionSchema = z.object({
+  organizationId: organizationIdSchema,
+  transactionType: z.enum(['purchase', 'sale', 'transfer', 'adjustment', 'production']),
+  transactionDate: z.string().date().optional().nullable(),
+  partnerId: z.string().uuid().optional().nullable(),
+  sourceLocationId: z.string().uuid().optional().nullable(),
+  destinationLocationId: z.string().uuid().optional().nullable(),
+  currencyCode: z.string().regex(/^[A-Z]{3}$/).default('USD'),
+  referenceNumber: z.string().trim().max(120).optional().nullable(),
+  notes: z.string().max(5000).optional().nullable(),
+  lines: z.array(z.object({
+    itemId: z.string().uuid(),
+    quantity: z.number().finite().positive(),
+    unitPrice: z.number().finite().nonnegative().optional().nullable(),
+    lineTotal: z.number().finite().nonnegative().optional().nullable(),
+    notes: z.string().max(1000).optional().nullable(),
+  })).min(1).max(200),
+});
+
+function sendValidationError(res, parsed, message) {
+  return res.status(400).json({ error: message, details: parsed.error.flatten() });
+}
+
+router.get('/partners', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('business_partners')
+      .select('id,organization_id,name,partner_type,email,phone,address,tax_identifier,notes,is_active,created_at')
+      .eq('organization_id', parsed.data).order('name').limit(500);
+    if (error) throw error;
+    return res.json({ partners: data ?? [] });
+  } catch (error) { return next(error); }
+});
+
+router.post('/partners', async (req, res, next) => {
+  const parsed = partnerSchema.safeParse(req.body);
+  if (!parsed.success) return sendValidationError(res, parsed, 'Invalid partner data.');
+  const input = parsed.data;
+  try {
+    const { data, error } = await req.supabase.from('business_partners').insert({
+      organization_id: input.organizationId, name: input.name, partner_type: input.partnerType,
+      email: input.email ?? null, phone: input.phone ?? null, address: input.address ?? null,
+      tax_identifier: input.taxIdentifier ?? null, notes: input.notes ?? null, created_by: req.user.id,
+    }).select('*').single();
+    if (error) throw error;
+    return res.status(201).json({ partner: data });
+  } catch (error) { return next(error); }
+});
+
+router.get('/items', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('inventory_items')
+      .select('id,organization_id,sku,name,item_type,base_unit,description,reorder_level,is_active,created_at')
+      .eq('organization_id', parsed.data).order('name').limit(1000);
+    if (error) throw error;
+    return res.json({ items: data ?? [] });
+  } catch (error) { return next(error); }
+});
+
+router.post('/items', async (req, res, next) => {
+  const parsed = itemSchema.safeParse(req.body);
+  if (!parsed.success) return sendValidationError(res, parsed, 'Invalid inventory item data.');
+  const input = parsed.data;
+  try {
+    const { data, error } = await req.supabase.from('inventory_items').insert({
+      organization_id: input.organizationId, sku: input.sku || null, name: input.name,
+      item_type: input.itemType, base_unit: input.baseUnit, description: input.description ?? null,
+      reorder_level: input.reorderLevel ?? 0, created_by: req.user.id,
+    }).select('*').single();
+    if (error) throw error;
+    return res.status(201).json({ item: data });
+  } catch (error) {
+    if (error?.code === '23505') return res.status(409).json({ error: 'That SKU is already in use in this workspace.' });
+    return next(error);
+  }
+});
+
+router.get('/locations', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('storage_locations')
+      .select('id,organization_id,name,location_type,address,is_active,created_at')
+      .eq('organization_id', parsed.data).order('name').limit(500);
+    if (error) throw error;
+    return res.json({ locations: data ?? [] });
+  } catch (error) { return next(error); }
+});
+
+router.post('/locations', async (req, res, next) => {
+  const parsed = locationSchema.safeParse(req.body);
+  if (!parsed.success) return sendValidationError(res, parsed, 'Invalid storage location data.');
+  const input = parsed.data;
+  try {
+    const { data, error } = await req.supabase.from('storage_locations').insert({
+      organization_id: input.organizationId, name: input.name,
+      location_type: input.locationType ?? 'warehouse', address: input.address ?? null,
+      created_by: req.user.id,
+    }).select('*').single();
+    if (error) throw error;
+    return res.status(201).json({ location: data });
+  } catch (error) {
+    if (error?.code === '23505') return res.status(409).json({ error: 'A location with that name already exists in this workspace.' });
+    return next(error);
+  }
+});
+
+router.get('/transactions', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('business_transactions')
+      .select('id,organization_id,transaction_type,status,reference_number,transaction_date,partner_id,source_location_id,destination_location_id,currency_code,notes,created_by,created_at,business_transaction_lines(id,item_id,quantity,unit_price,line_total,notes)')
+      .eq('organization_id', parsed.data).order('transaction_date', { ascending: false }).limit(100);
+    if (error) throw error;
+    return res.json({ transactions: data ?? [] });
+  } catch (error) { return next(error); }
+});
+
+router.post('/transactions', async (req, res, next) => {
+  const parsed = transactionSchema.safeParse(req.body);
+  if (!parsed.success) return sendValidationError(res, parsed, 'Invalid transaction data.');
+  const input = parsed.data;
+  try {
+    const { data, error } = await req.supabase.rpc('create_business_transaction', {
+      input_organization_id: input.organizationId,
+      input_transaction_type: input.transactionType,
+      input_transaction_date: input.transactionDate ?? null,
+      input_partner_id: input.partnerId ?? null,
+      input_source_location_id: input.sourceLocationId ?? null,
+      input_destination_location_id: input.destinationLocationId ?? null,
+      input_currency_code: input.currencyCode,
+      input_reference_number: input.referenceNumber ?? null,
+      input_notes: input.notes ?? null,
+      input_lines: input.lines.map((line) => ({
+        itemId: line.itemId, quantity: line.quantity, unitPrice: line.unitPrice ?? null,
+        lineTotal: line.lineTotal ?? null, notes: line.notes ?? null,
+      })),
+    });
+    if (error) throw error;
+    return res.status(201).json({ transactionId: data, status: 'draft' });
+  } catch (error) { return next(error); }
+});
+
+router.post('/transactions/:transactionId/post', async (req, res, next) => {
+  const parsed = z.string().uuid().safeParse(req.params.transactionId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid transaction ID is required.' });
+  try {
+    const { data, error } = await req.supabase.rpc('post_business_transaction', {
+      target_transaction_id: parsed.data,
+    });
+    if (error) {
+      if (['42501'].includes(error.code)) return res.status(403).json({ error: 'You do not have permission to post this transaction.' });
+      if (['22023', 'P0002'].includes(error.code)) return res.status(400).json({ error: error.message });
+      throw error;
+    }
+    return res.json({ result: data });
+  } catch (error) { return next(error); }
+});
+
+router.get('/stock', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('stock_movements')
+      .select('item_id,location_id,quantity_delta')
+      .eq('organization_id', parsed.data).limit(10000);
+    if (error) throw error;
+    const balances = new Map();
+    for (const movement of data ?? []) {
+      const key = `${movement.item_id}:${movement.location_id}`;
+      balances.set(key, (balances.get(key) ?? 0) + Number(movement.quantity_delta));
+    }
+    return res.json({
+      balances: [...balances.entries()].map(([key, quantity]) => {
+        const [itemId, locationId] = key.split(':');
+        return { itemId, locationId, quantity: Number(quantity.toFixed(4)) };
+      }),
+    });
+  } catch (error) { return next(error); }
+});
+
+export default router;
