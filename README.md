@@ -1,83 +1,123 @@
 # TwinVault
 
-TwinVault is being developed as two separate products:
+TwinVault is being developed as two related products:
 
-- **Internal Vault** — confidential company records, available only to authorized company members.
-- **Public Index** — a separate public supplier directory. Private Internal Vault data is never queried directly by the Public Index.
+- **Internal Vault** — a private workspace for a company's invoices, uploaded source documents, and supplier/manufacturing records. Access is scoped to active organization members.
+- **Public Index** — a separate public supplier directory. It must receive only explicitly approved, allowlisted information; private invoice records are not queried directly by the Public Index.
 
-The current repository contains the React/Vite prototype and the first Cloud Backend foundation.
+The current branch contains a working development foundation, not a production-ready SaaS.
 
 ## Local development
 
-### 1. Frontend
+Run these commands from the project root.
 
-```bash
+### 1. Install dependencies
+
+```powershell
 npm install
-cp .env.example .env.local
+npm run api:install
+```
+
+### 2. Configure environment files
+
+Copy the example files:
+
+```powershell
+Copy-Item .env.example .env.local
+Copy-Item server/.env.example server/.env
+```
+
+Fill in the required development Supabase and OCR-provider settings in the appropriate local environment files. Do not commit these files. Never put a Supabase service-role/secret key in frontend variables or expose it to the browser.
+
+### 3. Start the frontend and API
+
+Open two terminals in the project root.
+
+Terminal 1:
+
+```powershell
 npm run dev
 ```
 
-### 2. API
+Terminal 2:
 
-In a second terminal:
-
-```bash
-npm run api:install
-cp server/.env.example server/.env
+```powershell
 npm run api:dev
 ```
 
-The API listens on `http://localhost:4000`. `GET /health` is a public health check. Business routes require a valid Supabase access token in `Authorization: Bearer <token>`.
+The Vite frontend normally runs at `http://localhost:5173`; the API listens at `http://localhost:4000`. `GET /health` is a public health check. Business API routes require a valid Supabase access token in `Authorization: Bearer <token>`.
 
-### 3. Supabase project
+## Supabase development database
 
-1. Create a Supabase project for the TwinVault development environment.
-2. This development package is preconfigured with the Project URL and publishable key you supplied. The values are in `.env.local` and `server/.env`; both files are ignored by Git. If you rotate the publishable key, update both files. Never put a service-role/secret key in either file.
-3. Install the Supabase CLI and authenticate:
+Use a dedicated development Supabase project.
 
-   ```bash
+1. Install the Supabase CLI and authenticate:
+
+   ```powershell
    npx supabase login
    npx supabase link --project-ref YOUR_PROJECT_REF
+   ```
+
+2. Review migrations before applying them. Apply only to the intended development project:
+
+   ```powershell
    npx supabase db push
    ```
 
-4. Run the database isolation tests:
+3. Run database tests where configured:
 
-   ```bash
+   ```powershell
    npx supabase test db
    ```
 
-Use a separate Supabase project for production. Do not use production credentials for local development or tests.
+Do not use production credentials for local development or tests. Backups and restore procedures must be established and tested before production use.
 
 ## Architecture and security model
 
-- The browser uses Supabase Auth only. Business records must be accessed through the TwinVault API.
-- The API verifies each bearer token with Supabase Auth, then makes database requests using that user's JWT and the publishable/anon key. This preserves PostgreSQL RLS enforcement.
-- The Supabase service-role/secret key is not used by this API and must never be placed in frontend environment variables.
-- Each private row is associated with an `organization_id`. PostgreSQL RLS checks active organization membership and role on every request.
-- Initial roles are `owner`, `admin`, `manager`, and `employee`.
-- The Public Index is not stored in this database. This database stores only private publication approval records; a separate project/service will receive an explicitly approved allowlisted payload in a later milestone.
+- The browser uses Supabase Auth for authentication.
+- The API verifies bearer tokens with Supabase Auth before handling protected requests.
+- The API uses the authenticated user's JWT for database access so PostgreSQL row-level security (RLS) remains in force.
+- Private records are associated with an `organization_id`; RLS policies enforce organization membership and role restrictions.
+- Initial organization roles are `owner`, `admin`, `manager`, and `employee`.
+- Private uploaded files use the `private-invoices` storage bucket. The API checks document metadata and issues short-lived signed download URLs.
+- The Supabase service-role/secret key must never be placed in frontend environment variables.
+- The Public Index is not yet a separately deployed, persistent public database. Publication must remain an explicit approval-and-allowlist process.
 
-## Implemented in Milestone 2 foundation
+## Implemented development functionality
 
-- Initial PostgreSQL schema for organizations, memberships, invoices, document metadata, publication approvals, and audit events.
-- Tenant-membership and role-checking RLS helper functions.
-- Organization creation RPC that makes the authenticated creator the owner.
-- RLS policies for read/write boundaries by organization and role.
-- Metadata-only audit triggers for invoice, document, and publication-approval changes.
-- API health, identity, organization, and invoice endpoints.
-- Frontend Supabase Auth client and authenticated API request helper.
-- pgTAP tenant-isolation test covering cross-company reads and writes.
+The current branch includes:
 
-## Not production-ready yet
+- Supabase sign-up/sign-in UI and authenticated session handling.
+- Organization creation and organization-scoped membership listing.
+- API health, identity, organization, invoice, and document endpoints.
+- RLS-backed organization isolation for private records.
+- Private invoice/document upload with file-type and size checks, metadata registration, and signed downloads.
+- Invoice records with multiple line items.
+- Invoice OCR integration and editable extracted fields.
+- English/Arabic interface content and Arabic search normalization.
+- A prototype Public Index with clearly identified sample data.
 
-This is a backend foundation, not a completed production SaaS. The existing React screens still contain prototype/mock state and are not yet wired to the API. There is no finished sign-up/login UI, invitation flow, password recovery UI, secure file upload/download flow, storage bucket policy, production deployment, email configuration, or tested restore process. Do not enter real confidential company information until those parts and the full security test suite are completed.
+These features have not all been independently verified in a production deployment. A successful local build or CI run does not replace live security, usability, and recovery testing.
 
-## Commands
+## Known gaps before production
 
-```bash
-npm run dev          # frontend
-npm run api:dev      # API
-npm run api:check    # syntax check for API source
-npm run build        # frontend production build
+- Employee invitation and onboarding workflow is not implemented.
+- Uploaded source documents are not yet automatically linked to the invoice record created from their OCR extraction.
+- Invoice currency is not yet persisted end-to-end.
+- Invoice listing currently has a limited default result count; pagination is still needed.
+- Line-item quantity, unit-price, amount, and invoice-total recalculation needs further validation.
+- Public Index publication is still prototype/local state, not a live persistent publishing service.
+- Password recovery, production email configuration, production hosting, monitoring, backup/restore testing, and a full security review remain outstanding.
+- Mobile layouts require testing on real devices and different screen sizes.
+
+**Do not use TwinVault to store real confidential company information until production hosting, access controls, file handling, backup/restore, and security testing have been reviewed and approved.**
+
+## Useful commands
+
+```powershell
+npm run lint       # frontend lint
+npm run build      # production frontend build
+npm run api:check  # API syntax check
+npm run dev        # frontend development server
+npm run api:dev    # API development server
 ```
