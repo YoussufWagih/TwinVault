@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../lib/api';
-import { Boxes, PackagePlus, Users, Warehouse, ArrowLeftRight, RefreshCw, Plus, CheckCircle2, AlertTriangle, History } from 'lucide-react';
+import { Boxes, PackagePlus, Users, Warehouse, ArrowLeftRight, RefreshCw, Plus, CheckCircle2, AlertTriangle, History, Factory } from 'lucide-react';
 
 const panel = 'rounded-2xl border border-slate-800 bg-slate-900 p-4';
 const field = 'w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500';
@@ -15,6 +15,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
   const [transactions, setTransactions] = useState([]);
   const [balances, setBalances] = useState([]);
   const [movements, setMovements] = useState([]);
+  const [productionOrders, setProductionOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -28,22 +29,30 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
     partnerId: '', sourceLocationId: '', destinationLocationId: '', referenceNumber: '',
     itemId: '', quantity: '1', unitPrice: '', currencyCode: 'USD', notes: ''
   });
+  const [productionForm, setProductionForm] = useState({
+    productionDate: new Date().toISOString().slice(0, 10), orderNumber: '', batchNumber: '',
+    sourceLocationId: '', outputLocationId: '', finishedItemId: '', plannedQuantity: '1',
+    producedQuantity: '1', notes: ''
+  });
+  const [productionMaterials, setProductionMaterials] = useState([{ itemId: '', quantityConsumed: '1', unitCost: '' }]);
 
   const load = useCallback(async () => {
     if (!accessToken || !organizationId) return;
     setLoading(true); setError('');
     try {
       const q = `?organizationId=${encodeURIComponent(organizationId)}`;
-      const [i, p, l, tx, stock, movementHistory] = await Promise.all([
+      const [i, p, l, tx, stock, movementHistory, production] = await Promise.all([
         apiRequest('/api/v1/inventory/items' + q, { accessToken }),
         apiRequest('/api/v1/inventory/partners' + q, { accessToken }),
         apiRequest('/api/v1/inventory/locations' + q, { accessToken }),
         apiRequest('/api/v1/inventory/transactions' + q, { accessToken }),
         apiRequest('/api/v1/inventory/stock' + q, { accessToken }),
         apiRequest('/api/v1/inventory/movements' + q, { accessToken }),
+        apiRequest('/api/v1/inventory/production-orders' + q, { accessToken }),
       ]);
       setItems(i.items || []); setPartners(p.partners || []); setLocations(l.locations || []);
       setTransactions(tx.transactions || []); setBalances(stock.balances || []); setMovements(movementHistory.movements || []);
+      setProductionOrders(production.productionOrders || []);
     } catch (e) { setError(e.message || 'Could not load inventory.'); }
     finally { setLoading(false); }
   }, [accessToken, organizationId]);
@@ -123,9 +132,43 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
     finally { setBusy(false); }
   };
 
+  const addProductionOrder = async (e) => {
+    e.preventDefault();
+    const body = {
+      organizationId, ...productionForm,
+      plannedQuantity: Number(productionForm.plannedQuantity),
+      producedQuantity: Number(productionForm.producedQuantity),
+      orderNumber: productionForm.orderNumber || null,
+      batchNumber: productionForm.batchNumber || null,
+      notes: productionForm.notes || null,
+      materials: productionMaterials.map(line => ({
+        itemId: line.itemId, quantityConsumed: Number(line.quantityConsumed),
+        unitCost: line.unitCost === '' ? null : Number(line.unitCost),
+      })),
+    };
+    const saved = await submit('/api/v1/inventory/production-orders', body,
+      t('Production order draft created. Post it when production is complete.', 'تم إنشاء مسودة أمر الإنتاج. رحّله عند اكتمال الإنتاج.'));
+    if (saved) {
+      setTab('production');
+      setProductionForm(current => ({ ...current, orderNumber: '', batchNumber: '', notes: '' }));
+      setProductionMaterials([{ itemId: '', quantityConsumed: '1', unitCost: '' }]);
+    }
+  };
+  const postProductionOrder = async (id) => {
+    if (!window.confirm(t('Post this production order? Raw materials will be consumed and finished goods added to stock.', 'هل تريد ترحيل أمر الإنتاج؟ سيتم استهلاك المواد الخام وإضافة المنتجات النهائية للمخزون.'))) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await apiRequest(`/api/v1/inventory/production-orders/${id}/post`, { accessToken, method: 'POST' });
+      setNotice(t('Production posted. Material stock was consumed and finished goods were received.', 'تم ترحيل الإنتاج واستهلاك المواد الخام واستلام المنتجات النهائية.'));
+      await load();
+    } catch (e) { setError(e.message || 'Could not post production order.'); }
+    finally { setBusy(false); }
+  };
+
   const tabs = [
     ['overview', Boxes, t('Overview', 'نظرة عامة')],
     ['transactions', ArrowLeftRight, t('Transactions', 'المعاملات')],
+    ['production', Factory, t('Production', 'الإنتاج')],
     ['movements', History, t('Stock history', 'سجل حركة المخزون')],
     ['items', PackagePlus, t('Items', 'الأصناف')],
     ['locations', Warehouse, t('Warehouses', 'المخازن')],
@@ -202,6 +245,36 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
           {(!items.length || !locations.length) && <p className="text-xs text-amber-300">{t('Add at least one item and one storage location before recording transactions.', 'أضف صنفاً واحداً وموقع تخزين واحداً على الأقل قبل تسجيل المعاملات.')}</p>}
         </form>
         <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Recent transactions', 'أحدث المعاملات')}</h3>{transactions.length ? <div className="space-y-2">{transactions.map(tx=><div key={tx.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 p-3 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{transactionLabel(tx.transaction_type)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${tx.status==='posted'?'bg-emerald-500/10 text-emerald-300':'bg-amber-500/10 text-amber-300'}`}>{tx.status}</span></div><p className="mt-1 text-xs text-slate-500">{tx.reference_number || tx.id.slice(0,8)} · {tx.transaction_date} · {tx.business_transaction_lines?.length || 0} {t('line(s)','بند')}</p><p className="mt-1 text-xs text-slate-400">{tx.business_transaction_lines?.map(line=>`${itemById[line.item_id]?.name || 'Item'} × ${line.quantity}`).join(', ')}</p></div>{tx.status==='draft' && <button disabled={busy} onClick={()=>postTransaction(tx.id)} className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Post & update stock','ترحيل وتحديث المخزون')}</button>}</div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No transactions recorded yet.', 'لم يتم تسجيل معاملات بعد.')}</p>}</div>
+      </div>}
+
+      {!loading && tab === 'production' && <div className="space-y-4">
+        <form onSubmit={addProductionOrder} className={`${panel} space-y-3`}>
+          <div className="flex items-center justify-between gap-2"><h3 className="font-semibold text-white">{t('Create production order', 'إنشاء أمر إنتاج')}</h3><span className="text-xs text-slate-500">{t('Draft first · stock changes only on posting', 'مسودة أولاً · يتغير المخزون عند الترحيل فقط')}</span></div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div><label className={label}>{t('Production date', 'تاريخ الإنتاج')}</label><input required type="date" className={field} value={productionForm.productionDate} onChange={e=>setProductionForm({...productionForm,productionDate:e.target.value})} /></div>
+            <div><label className={label}>{t('Order number', 'رقم أمر الإنتاج')}</label><input className={field} value={productionForm.orderNumber} onChange={e=>setProductionForm({...productionForm,orderNumber:e.target.value})} /></div>
+            <div><label className={label}>{t('Batch number', 'رقم الدفعة')}</label><input className={field} value={productionForm.batchNumber} onChange={e=>setProductionForm({...productionForm,batchNumber:e.target.value})} /></div>
+            <div><label className={label}>{t('Finished product', 'المنتج النهائي')}</label><select required className={field} value={productionForm.finishedItemId} onChange={e=>setProductionForm({...productionForm,finishedItemId:e.target.value})}><option value="">{t('Select finished good', 'اختر المنتج النهائي')}</option>{items.filter(item=>item.is_active && item.item_type==='finished_good').map(item=><option key={item.id} value={item.id}>{item.name} ({item.base_unit})</option>)}</select></div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div><label className={label}>{t('Raw material location', 'موقع المواد الخام')}</label><select required className={field} value={productionForm.sourceLocationId} onChange={e=>setProductionForm({...productionForm,sourceLocationId:e.target.value})}><option value="">{t('Select location', 'اختر الموقع')}</option>{locations.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
+            <div><label className={label}>{t('Finished goods location', 'موقع المنتج النهائي')}</label><select required className={field} value={productionForm.outputLocationId} onChange={e=>setProductionForm({...productionForm,outputLocationId:e.target.value})}><option value="">{t('Select location', 'اختر الموقع')}</option>{locations.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
+            <div><label className={label}>{t('Planned quantity', 'الكمية المخططة')}</label><input required type="number" min="0.0001" step="0.0001" className={field} value={productionForm.plannedQuantity} onChange={e=>setProductionForm({...productionForm,plannedQuantity:e.target.value})} /></div>
+            <div><label className={label}>{t('Produced quantity', 'الكمية المنتجة')}</label><input required type="number" min="0.0001" step="0.0001" className={field} value={productionForm.producedQuantity} onChange={e=>setProductionForm({...productionForm,producedQuantity:e.target.value})} /></div>
+          </div>
+          <div className="space-y-2"><div className="flex items-center justify-between"><label className={label}>{t('Materials consumed', 'المواد المستهلكة')}</label><button type="button" onClick={()=>setProductionMaterials(current=>[...current,{itemId:'',quantityConsumed:'1',unitCost:''}])} className="text-xs font-semibold text-indigo-400">+ {t('Add material', 'إضافة مادة')}</button></div>
+            {productionMaterials.map((line,index)=><div key={index} className="grid gap-2 rounded-xl border border-slate-800 p-3 sm:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
+              <div><label className={label}>{t('Material', 'المادة')}</label><select required className={field} value={line.itemId} onChange={e=>setProductionMaterials(current=>current.map((row,i)=>i===index?{...row,itemId:e.target.value}:row))}><option value="">{t('Select material', 'اختر المادة')}</option>{items.filter(item=>item.is_active && item.item_type!=='finished_good').map(item=><option key={item.id} value={item.id}>{item.name} ({item.base_unit})</option>)}</select></div>
+              <div><label className={label}>{t('Quantity used', 'الكمية المستهلكة')}</label><input required type="number" min="0.0001" step="0.0001" className={field} value={line.quantityConsumed} onChange={e=>setProductionMaterials(current=>current.map((row,i)=>i===index?{...row,quantityConsumed:e.target.value}:row))} /></div>
+              <div><label className={label}>{t('Unit cost (optional)', 'تكلفة الوحدة (اختياري)')}</label><input type="number" min="0" step="0.0001" className={field} value={line.unitCost} onChange={e=>setProductionMaterials(current=>current.map((row,i)=>i===index?{...row,unitCost:e.target.value}:row))} /></div>
+              <div className="flex items-end"><button type="button" disabled={productionMaterials.length===1} onClick={()=>setProductionMaterials(current=>current.filter((_,i)=>i!==index))} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-400 disabled:opacity-30">{t('Remove','حذف')}</button></div>
+            </div>)}
+          </div>
+          <div><label className={label}>{t('Notes', 'ملاحظات')}</label><input className={field} value={productionForm.notes} onChange={e=>setProductionForm({...productionForm,notes:e.target.value})} /></div>
+          <button disabled={busy || !items.some(item=>item.is_active && item.item_type==='finished_good') || !locations.length} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{t('Save production draft', 'حفظ مسودة الإنتاج')}</button>
+          {!items.some(item=>item.is_active && item.item_type==='finished_good') && <p className="text-xs text-amber-300">{t('Add a finished-good item to your catalog before creating a production order.', 'أضف منتجاً نهائياً إلى الكتالوج قبل إنشاء أمر إنتاج.')}</p>}
+        </form>
+        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Production orders', 'أوامر الإنتاج')}</h3>{productionOrders.length ? <div className="space-y-2">{productionOrders.map(order=><div key={order.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 p-3 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{order.order_number || order.batch_number || order.id.slice(0,8)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${order.status==='posted'?'bg-emerald-500/10 text-emerald-300':'bg-amber-500/10 text-amber-300'}`}>{order.status}</span></div><p className="mt-1 text-xs text-slate-500">{order.production_date} · {t('Planned','مخطط')}: {Number(order.planned_quantity).toLocaleString()} · {t('Produced','منتج')}: {Number(order.produced_quantity).toLocaleString()}</p><p className="mt-1 text-xs text-slate-400">{itemById[order.finished_item_id]?.name || t('Finished good','منتج نهائي')} · {order.production_order_materials?.map(line=>`${itemById[line.item_id]?.name || t('Material','مادة')} × ${line.quantity_consumed}`).join(', ')}</p></div>{order.status==='draft' && <button disabled={busy} onClick={()=>postProductionOrder(order.id)} className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Post production & update stock','ترحيل الإنتاج وتحديث المخزون')}</button>}</div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No production orders recorded yet.', 'لا توجد أوامر إنتاج مسجلة بعد.')}</p>}</div>
       </div>}
 
       {!loading && tab === 'movements' && <div className={panel}>
