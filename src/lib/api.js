@@ -1,5 +1,22 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
 
+function formatApiError(payload, status) {
+  const message = payload.error || `Request failed (${status}).`;
+  const fieldErrors = payload.details?.fieldErrors;
+  const detailMessages = fieldErrors && typeof fieldErrors === 'object'
+    ? Object.entries(fieldErrors)
+      .flatMap(([field, errors]) => (
+        Array.isArray(errors) ? errors.map((error) => `${field}: ${error}`) : []
+      ))
+      .slice(0, 3)
+    : [];
+  const formErrors = Array.isArray(payload.details?.formErrors)
+    ? payload.details.formErrors.slice(0, 2)
+    : [];
+
+  return [message, ...detailMessages, ...formErrors].join(' ');
+}
+
 export async function apiRequest(path, { accessToken, method = 'GET', body } = {}) {
   if (!accessToken) throw new Error('You must be signed in to access TwinVault data.');
 
@@ -13,6 +30,6 @@ export async function apiRequest(path, { accessToken, method = 'GET', body } = {
   });
 
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
+  if (!response.ok) throw new Error(formatApiError(payload, response.status));
   return payload;
 }
