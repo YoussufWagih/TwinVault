@@ -41,7 +41,7 @@ begin
     raise exception 'A transaction must contain between 1 and 200 lines' using errcode = '22023';
   end if;
 
-  if input_currency_code is null or input_currency_code !~ '^[A-Z]{3}    raise exception 'Currency must be a three-letter uppercase code' using errcode = '22023';
+  if input_currency_code is null or input_currency_code !~ '^[A-Z]{3}$' then
   end if;
 
   insert into public.business_transactions(
