@@ -745,15 +745,14 @@ setOrganizationError('');
 
     // Only these explicitly selected fields may cross the private/public boundary.
     // Never copy tags, OCR notes, buyer, factory, SKU, prices, spend, or margin.
+    const lineItemMaterials = Array.from(new Set(
+      (record.lineItems || []).map((item) => item.description?.trim()).filter(Boolean)
+    ));
     const approvedProfile = {
       firmName: record.firmName,
       location: record.firmLocation,
       industry: record.industry,
-      materials: Array.from(new Set(
-        (record.lineItems || []).map((item) => item.description?.trim()).filter(Boolean)
-      )).length
-        ? Array.from(new Set((record.lineItems || []).map((item) => item.description?.trim()).filter(Boolean)))
-        : (record.material ? [record.material] : []),
+      materials: lineItemMaterials.length ? lineItemMaterials : (record.material ? [record.material] : []),
       monthlyCapacity: record.capacity,
       certifications: [...(record.certifications || [])],
       openInternships: [...(record.internships || [])],
