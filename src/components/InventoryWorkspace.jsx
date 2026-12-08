@@ -57,30 +57,30 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
 
   const submit = async (path, body, success) => {
     setBusy(true); setError(''); setNotice('');
-    try { await apiRequest(path, { accessToken, method: 'POST', body }); setNotice(success); await load(); }
-    catch (e) { setError(e.message || 'The operation failed.'); }
+    try { await apiRequest(path, { accessToken, method: 'POST', body }); setNotice(success); await load(); return true; }
+    catch (e) { setError(e.message || 'The operation failed.'); return false; }
     finally { setBusy(false); }
   };
 
   const addItem = async (e) => {
     e.preventDefault();
-    await submit('/api/v1/inventory/items', {
+    const saved = await submit('/api/v1/inventory/items', {
       organizationId, name: itemForm.name, sku: itemForm.sku || null, itemType: itemForm.itemType,
       baseUnit: itemForm.baseUnit, reorderLevel: Number(itemForm.reorderLevel || 0),
     }, t('Item added to the catalog.', 'تمت إضافة الصنف إلى الكتالوج.'));
-    setItemForm({ name: '', sku: '', itemType: 'raw_material', baseUnit: 'pcs', reorderLevel: '0' });
+    if (saved) setItemForm({ name: '', sku: '', itemType: 'raw_material', baseUnit: 'pcs', reorderLevel: '0' });
   };
   const addPartner = async (e) => {
     e.preventDefault();
-    await submit('/api/v1/inventory/partners', { organizationId, ...partnerForm, email: partnerForm.email || null, phone: partnerForm.phone || null },
+    const saved = await submit('/api/v1/inventory/partners', { organizationId, ...partnerForm, email: partnerForm.email || null, phone: partnerForm.phone || null },
       t('Business partner added.', 'تمت إضافة جهة التعامل.'));
-    setPartnerForm({ name: '', partnerType: 'supplier', phone: '', email: '' });
+    if (saved) setPartnerForm({ name: '', partnerType: 'supplier', phone: '', email: '' });
   };
   const addLocation = async (e) => {
     e.preventDefault();
-    await submit('/api/v1/inventory/locations', { organizationId, ...locationForm, address: locationForm.address || null },
+    const saved = await submit('/api/v1/inventory/locations', { organizationId, ...locationForm, address: locationForm.address || null },
       t('Storage location added.', 'تمت إضافة موقع التخزين.'));
-    setLocationForm({ name: '', locationType: 'warehouse', address: '' });
+    if (saved) setLocationForm({ name: '', locationType: 'warehouse', address: '' });
   };
   const addTransaction = async (e) => {
     e.preventDefault();
@@ -98,10 +98,12 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
       referenceNumber: txForm.referenceNumber || null, currencyCode: txForm.currencyCode,
       notes: txForm.notes || null, lines,
     };
-    await submit('/api/v1/inventory/transactions', body, t('Draft transaction created. Post it when you are ready to update stock.', 'تم إنشاء مسودة المعاملة. رحّلها عندما تكون مستعداً لتحديث المخزون.'));
-    setTab('transactions');
-    setTxForm(current => ({ ...current, referenceNumber: '', notes: '' }));
-    setTxLines([{ itemId: '', quantity: '1', unitPrice: '' }]);
+    const saved = await submit('/api/v1/inventory/transactions', body, t('Draft transaction created. Post it when you are ready to update stock.', 'تم إنشاء مسودة المعاملة. رحّلها عندما تكون مستعداً لتحديث المخزون.'));
+    if (saved) {
+      setTab('transactions');
+      setTxForm(current => ({ ...current, referenceNumber: '', notes: '' }));
+      setTxLines([{ itemId: '', quantity: '1', unitPrice: '' }]);
+    }
   };
   const postTransaction = async (id) => {
     if (!window.confirm(t('Post this transaction? This permanently records its stock movements.', 'هل تريد ترحيل هذه المعاملة؟ سيؤدي ذلك إلى تسجيل حركات المخزون نهائياً.'))) return;
