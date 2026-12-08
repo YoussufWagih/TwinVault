@@ -424,7 +424,7 @@ setOrganizationError('');
             factoryRegion: row.factory_region || '',
             material: row.material || '',
             sku: row.sku || '',
-            unitCost: Number(row.unit_cost ?? 0),
+            unitCost: row.unit_cost == null ? null : Number(row.unit_cost),
             netSpend: Number(row.net_spend ?? 0),
             margin: Number(row.margin_percent ?? 0),
             capacity: row.capacity || '',
@@ -749,7 +749,11 @@ setOrganizationError('');
       firmName: record.firmName,
       location: record.firmLocation,
       industry: record.industry,
-      materials: [record.material],
+      materials: Array.from(new Set(
+        (record.lineItems || []).map((item) => item.description?.trim()).filter(Boolean)
+      )).length
+        ? Array.from(new Set((record.lineItems || []).map((item) => item.description?.trim()).filter(Boolean)))
+        : (record.material ? [record.material] : []),
       monthlyCapacity: record.capacity,
       certifications: [...(record.certifications || [])],
       openInternships: [...(record.internships || [])],
@@ -1732,7 +1736,9 @@ setOrganizationError('');
                     </div>
                     <div>
                       <div className="text-xs text-slate-500">{t('Unit Cost', 'تكلفة الوحدة')}</div>
-                      <div className="font-mono text-slate-200">{selectedRecord.unitCost}</div>
+                      <div className="font-mono text-slate-200">{(selectedRecord.lineItems || []).length > 1
+                          ? t('Varies by item', 'يختلف حسب المنتج')
+                          : (selectedRecord.unitCost ?? '—')}</div>
                     </div>
                     <div>
                       <div className="text-xs text-slate-500">{t('Net Spend & Margin', 'صافي الإنفاق وهامش الربح')}</div>
