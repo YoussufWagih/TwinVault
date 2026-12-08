@@ -16,14 +16,12 @@ import {
   Eye,
   Download,
   Briefcase,
-  Sparkles,
   ArrowRightLeft,
   Filter,
   Send,
   GraduationCap,
   Award,
   Layers,
-  AlertCircle,
   Moon,
   Sun,
   LogOut,
@@ -143,7 +141,7 @@ const INITIAL_PUBLIC_FIRMS = [
 
 export default function App() {
   const [session, setSession] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(() => Boolean(isSupabaseConfigured && supabaseAuth));
   const [authMode, setAuthMode] = useState('signin');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -162,7 +160,6 @@ export default function App() {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabaseAuth) {
-      setAuthLoading(false);
       return undefined;
     }
 
@@ -564,6 +561,7 @@ setOrganizationError('');
     const headers = ['Firm Name', 'Location', 'Industry', 'Materials', 'Monthly Capacity', 'Certifications', 'Open Internships', 'Verified Date'];
     const csvCell = (value) => {
       // Neutralize spreadsheet formulas and correctly escape embedded quotes.
+      // eslint-disable-next-line no-control-regex -- Intentional: ignore leading control characters before detecting spreadsheet formulas.
       const safe = String(value ?? '').replace(/^[\s\u0000-\u001f]*([=+@-])/, "'$1");
       return `"${safe.replace(/"/g, '""')}"`;
     };
