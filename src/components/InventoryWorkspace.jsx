@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiRequest } from './lib/api';
+import { apiRequest } from '../lib/api';
 import { Boxes, PackagePlus, Users, Warehouse, ArrowLeftRight, RefreshCw, Plus, CheckCircle2, AlertTriangle, History } from 'lucide-react';
 
 const panel = 'rounded-2xl border border-slate-800 bg-slate-900 p-4';
