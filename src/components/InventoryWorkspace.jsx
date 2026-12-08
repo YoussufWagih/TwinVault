@@ -1,0 +1,197 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiRequest } from './lib/api';
+import { Boxes, PackagePlus, Users, Warehouse, ArrowLeftRight, RefreshCw, Plus, CheckCircle2, AlertTriangle } from 'lucide-react';
+
+const panel = 'rounded-2xl border border-slate-800 bg-slate-900 p-4';
+const field = 'w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500';
+const label = 'mb-1.5 block text-xs font-medium text-slate-400';
+
+export default function InventoryWorkspace({ accessToken, organizationId, isArabic = false }) {
+  const t = (en, ar) => isArabic ? ar : en;
+  const [tab, setTab] = useState('overview');
+  const [items, setItems] = useState([]);
+  const [partners, setPartners] = useState([]);
+  const [locations, setLocations] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [balances, setBalances] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [itemForm, setItemForm] = useState({ name: '', sku: '', itemType: 'raw_material', baseUnit: 'pcs', reorderLevel: '0' });
+  const [partnerForm, setPartnerForm] = useState({ name: '', partnerType: 'supplier', phone: '', email: '' });
+  const [locationForm, setLocationForm] = useState({ name: '', locationType: 'warehouse', address: '' });
+  const [txForm, setTxForm] = useState({
+    transactionType: 'purchase', transactionDate: new Date().toISOString().slice(0, 10),
+    partnerId: '', sourceLocationId: '', destinationLocationId: '', referenceNumber: '',
+    itemId: '', quantity: '1', unitPrice: '', currencyCode: 'USD', notes: ''
+  });
+
+  const load = useCallback(async () => {
+    if (!accessToken || !organizationId) return;
+    setLoading(true); setError('');
+    try {
+      const q = `?organizationId=${encodeURIComponent(organizationId)}`;
+      const [i, p, l, tx, stock] = await Promise.all([
+        apiRequest('/api/v1/inventory/items' + q, { accessToken }),
+        apiRequest('/api/v1/inventory/partners' + q, { accessToken }),
+        apiRequest('/api/v1/inventory/locations' + q, { accessToken }),
+        apiRequest('/api/v1/inventory/transactions' + q, { accessToken }),
+        apiRequest('/api/v1/inventory/stock' + q, { accessToken }),
+      ]);
+      setItems(i.items || []); setPartners(p.partners || []); setLocations(l.locations || []);
+      setTransactions(tx.transactions || []); setBalances(stock.balances || []);
+    } catch (e) { setError(e.message || 'Could not load inventory.'); }
+    finally { setLoading(false); }
+  }, [accessToken, organizationId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const itemById = useMemo(() => Object.fromEntries(items.map(x => [x.id, x])), [items]);
+  const locationById = useMemo(() => Object.fromEntries(locations.map(x => [x.id, x])), [locations]);
+  const partnerById = useMemo(() => Object.fromEntries(partners.map(x => [x.id, x])), [partners]);
+  const totalUnits = balances.reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+  const lowStock = balances.filter(row => Number(row.quantity) <= Number(itemById[row.itemId]?.reorder_level || 0));
+  const stockRows = balances.map(row => ({ ...row, item: itemById[row.itemId], location: locationById[row.locationId] }))
+    .filter(row => row.item && row.location);
+
+  const submit = async (path, body, success) => {
+    setBusy(true); setError(''); setNotice('');
+    try { await apiRequest(path, { accessToken, method: 'POST', body }); setNotice(success); await load(); }
+    catch (e) { setError(e.message || 'The operation failed.'); }
+    finally { setBusy(false); }
+  };
+
+  const addItem = async (e) => {
+    e.preventDefault();
+    await submit('/api/v1/inventory/items', {
+      organizationId, name: itemForm.name, sku: itemForm.sku || null, itemType: itemForm.itemType,
+      baseUnit: itemForm.baseUnit, reorderLevel: Number(itemForm.reorderLevel || 0),
+    }, t('Item added to the catalog.', 'تمت إضافة الصنف إلى الكتالوج.'));
+    setItemForm({ name: '', sku: '', itemType: 'raw_material', baseUnit: 'pcs', reorderLevel: '0' });
+  };
+  const addPartner = async (e) => {
+    e.preventDefault();
+    await submit('/api/v1/inventory/partners', { organizationId, ...partnerForm, email: partnerForm.email || null, phone: partnerForm.phone || null },
+      t('Business partner added.', 'تمت إضافة جهة التعامل.'));
+    setPartnerForm({ name: '', partnerType: 'supplier', phone: '', email: '' });
+  };
+  const addLocation = async (e) => {
+    e.preventDefault();
+    await submit('/api/v1/inventory/locations', { organizationId, ...locationForm, address: locationForm.address || null },
+      t('Storage location added.', 'تمت إضافة موقع التخزين.'));
+    setLocationForm({ name: '', locationType: 'warehouse', address: '' });
+  };
+  const addTransaction = async (e) => {
+    e.preventDefault();
+    const type = txForm.transactionType;
+    const lines = [{
+      itemId: txForm.itemId, quantity: Number(txForm.quantity),
+      unitPrice: txForm.unitPrice === '' ? null : Number(txForm.unitPrice),
+      lineTotal: txForm.unitPrice === '' ? null : Number((Number(txForm.quantity) * Number(txForm.unitPrice)).toFixed(2)),
+    }];
+    const body = {
+      organizationId, transactionType: type, transactionDate: txForm.transactionDate,
+      partnerId: txForm.partnerId || null,
+      sourceLocationId: ['sale', 'transfer'].includes(type) ? txForm.sourceLocationId || null : null,
+      destinationLocationId: ['purchase', 'transfer'].includes(type) ? txForm.destinationLocationId || null : null,
+      referenceNumber: txForm.referenceNumber || null, currencyCode: txForm.currencyCode,
+      notes: txForm.notes || null, lines,
+    };
+    await submit('/api/v1/inventory/transactions', body, t('Draft transaction created. Post it when you are ready to update stock.', 'تم إنشاء مسودة المعاملة. رحّلها عندما تكون مستعداً لتحديث المخزون.'));
+    setTab('transactions');
+    setTxForm(current => ({ ...current, referenceNumber: '', quantity: '1', unitPrice: '', notes: '' }));
+  };
+  const postTransaction = async (id) => {
+    if (!window.confirm(t('Post this transaction? This permanently records its stock movements.', 'هل تريد ترحيل هذه المعاملة؟ سيؤدي ذلك إلى تسجيل حركات المخزون نهائياً.'))) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await apiRequest(`/api/v1/inventory/transactions/${id}/post`, { accessToken, method: 'POST' });
+      setNotice(t('Transaction posted and stock balances updated.', 'تم ترحيل المعاملة وتحديث أرصدة المخزون.'));
+      await load();
+    } catch (e) { setError(e.message || 'Could not post transaction.'); }
+    finally { setBusy(false); }
+  };
+
+  const tabs = [
+    ['overview', Boxes, t('Overview', 'نظرة عامة')],
+    ['transactions', ArrowLeftRight, t('Transactions', 'المعاملات')],
+    ['items', PackagePlus, t('Items', 'الأصناف')],
+    ['locations', Warehouse, t('Warehouses', 'المخازن')],
+    ['partners', Users, t('Partners', 'جهات التعامل')],
+  ];
+  const selectClass = field;
+  const transactionLabel = (type) => ({ purchase: t('Purchase', 'شراء'), sale: t('Sale', 'بيع'), transfer: t('Transfer', 'تحويل'), adjustment: t('Adjustment', 'تسوية'), production: t('Production', 'إنتاج') }[type] || type);
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 text-indigo-400 text-xs font-semibold uppercase tracking-wider"><Boxes className="w-4 h-4" />{t('Operations', 'العمليات')}</div>
+          <h2 className="mt-1 text-xl font-bold text-white">{t('Inventory & Transactions', 'المخزون والمعاملات')}</h2>
+          <p className="mt-1 text-sm text-slate-400">{t('Track purchases, sales, stock and multiple storage locations.', 'تابع المشتريات والمبيعات والمخزون ومواقع التخزين المتعددة.')}</p>
+        </div>
+        <button type="button" onClick={load} disabled={loading || busy} className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />{t('Refresh', 'تحديث')}</button>
+      </div>
+
+      {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
+      {notice && <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />{notice}</div>}
+
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {tabs.map(([id, Icon, title]) => <button key={id} type="button" onClick={() => setTab(id)} className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${tab === id ? 'bg-indigo-600 text-white' : 'border border-slate-800 bg-slate-900 text-slate-400 hover:text-white'}`}><Icon className="h-4 w-4" />{title}</button>)}
+      </div>
+
+      {loading ? <div className={`${panel} py-10 text-center text-sm text-slate-400`}>{t('Loading inventory data…', 'جارٍ تحميل بيانات المخزون…')}</div> : null}
+
+      {!loading && tab === 'overview' && <>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            [t('Catalog items', 'الأصناف'), items.length],
+            [t('Total units on hand', 'إجمالي الوحدات المتاحة'), totalUnits.toLocaleString()],
+            [t('Storage locations', 'مواقع التخزين'), locations.length],
+            [t('Low-stock alerts', 'تنبيهات انخفاض المخزون'), lowStock.length],
+          ].map(([title, value]) => <div key={title} className={panel}><div className="text-xs text-slate-400">{title}</div><div className="mt-2 text-2xl font-bold text-white">{value}</div></div>)}
+        </div>
+        <div className={panel}>
+          <div className="mb-3 flex items-center justify-between"><h3 className="font-semibold text-white">{t('Stock by location', 'المخزون حسب الموقع')}</h3><button onClick={() => setTab('transactions')} className="text-xs font-semibold text-indigo-400">{t('View transactions', 'عرض المعاملات')}</button></div>
+          {stockRows.length ? <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead className="text-xs text-slate-500"><tr><th className="py-2">{t('Item', 'الصنف')}</th><th>{t('SKU', 'رمز الصنف')}</th><th>{t('Location', 'الموقع')}</th><th className="text-right">{t('On hand', 'المتاح')}</th></tr></thead><tbody>{stockRows.map(row => <tr key={row.itemId + row.locationId} className="border-t border-slate-800 text-slate-300"><td className="py-3 font-medium text-white">{row.item.name}</td><td>{row.item.sku || '—'}</td><td>{row.location.name}</td><td className="text-right tabular-nums">{Number(row.quantity).toLocaleString()} {row.item.base_unit}</td></tr>)}</tbody></table></div> : <p className="py-6 text-center text-sm text-slate-500">{t('No stock movements yet. Add items and record your first purchase.', 'لا توجد حركات مخزون بعد. أضف أصنافاً وسجّل أول عملية شراء.')}</p>}
+        </div>
+        {lowStock.length > 0 && <div className={panel}><h3 className="mb-2 font-semibold text-amber-300">{t('Reorder attention', 'تنبيه إعادة الطلب')}</h3>{lowStock.map(row => <p key={row.itemId + row.locationId} className="py-1 text-sm text-slate-300">{itemById[row.itemId]?.name}: {row.quantity} / {itemById[row.itemId]?.reorder_level} {itemById[row.itemId]?.base_unit}</p>)}</div>}
+      </>}
+
+      {!loading && tab === 'items' && <div className="grid gap-4 lg:grid-cols-[minmax(260px,0.8fr)_1.2fr]">
+        <form onSubmit={addItem} className={`${panel} space-y-3`}><h3 className="font-semibold text-white">{t('Add catalog item', 'إضافة صنف')}</h3>
+          <div><label className={label}>{t('Item name', 'اسم الصنف')}</label><input className={field} required maxLength={200} value={itemForm.name} onChange={e => setItemForm({...itemForm, name:e.target.value})} /></div>
+          <div><label className={label}>SKU</label><input className={field} value={itemForm.sku} onChange={e => setItemForm({...itemForm, sku:e.target.value})} /></div>
+          <div><label className={label}>{t('Item type', 'نوع الصنف')}</label><select className={selectClass} value={itemForm.itemType} onChange={e => setItemForm({...itemForm,itemType:e.target.value})}><option value="raw_material">{t('Raw material', 'مواد خام')}</option><option value="finished_good">{t('Finished good', 'منتج نهائي')}</option><option value="traded_good">{t('Traded good', 'بضاعة للتجارة')}</option></select></div>
+          <div className="grid grid-cols-2 gap-2"><div><label className={label}>{t('Base unit', 'وحدة القياس')}</label><input className={field} required value={itemForm.baseUnit} onChange={e => setItemForm({...itemForm,baseUnit:e.target.value})} placeholder="pcs, kg, m" /></div><div><label className={label}>{t('Reorder level', 'حد إعادة الطلب')}</label><input className={field} type="number" min="0" step="0.0001" value={itemForm.reorderLevel} onChange={e => setItemForm({...itemForm,reorderLevel:e.target.value})} /></div></div>
+          <button disabled={busy} className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><Plus className="mr-1 inline h-4 w-4" />{t('Add item', 'إضافة الصنف')}</button>
+        </form>
+        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Item catalog', 'كتالوج الأصناف')} ({items.length})</h3>{items.length ? <div className="divide-y divide-slate-800">{items.map(item => <div key={item.id} className="flex items-center justify-between gap-3 py-3"><div><p className="font-medium text-white">{item.name}</p><p className="text-xs text-slate-500">{item.sku || t('No SKU', 'بدون رمز')} · {item.item_type.replace('_',' ')} · {item.base_unit}</p></div><span className="text-xs text-slate-400">{t('Reorder at', 'إعادة الطلب عند')} {item.reorder_level}</span></div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No items added yet.', 'لم تتم إضافة أصناف بعد.')}</p>}</div>
+      </div>}
+
+      {!loading && tab === 'locations' && <div className="grid gap-4 lg:grid-cols-[minmax(260px,0.8fr)_1.2fr]">
+        <form onSubmit={addLocation} className={`${panel} space-y-3`}><h3 className="font-semibold text-white">{t('Add storage location', 'إضافة موقع تخزين')}</h3><div><label className={label}>{t('Location name', 'اسم الموقع')}</label><input className={field} required value={locationForm.name} onChange={e=>setLocationForm({...locationForm,name:e.target.value})} placeholder={t('Main warehouse', 'المخزن الرئيسي')} /></div><div><label className={label}>{t('Location type', 'نوع الموقع')}</label><select className={field} value={locationForm.locationType} onChange={e=>setLocationForm({...locationForm,locationType:e.target.value})}><option value="warehouse">{t('Warehouse', 'مخزن')}</option><option value="factory">{t('Factory', 'مصنع')}</option><option value="retail">{t('Retail', 'متجر')}</option><option value="port">{t('Port', 'ميناء')}</option><option value="other">{t('Other', 'أخرى')}</option></select></div><div><label className={label}>{t('Address (optional)', 'العنوان (اختياري)')}</label><input className={field} value={locationForm.address} onChange={e=>setLocationForm({...locationForm,address:e.target.value})} /></div><button disabled={busy} className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">{t('Add location', 'إضافة الموقع')}</button></form>
+        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Storage locations', 'مواقع التخزين')} ({locations.length})</h3>{locations.map(location=><div key={location.id} className="border-b border-slate-800 py-3"><p className="font-medium text-white">{location.name}</p><p className="text-xs text-slate-500">{location.location_type} {location.address ? '· '+location.address : ''}</p></div>)}{!locations.length && <p className="py-6 text-sm text-slate-500">{t('Add your first warehouse or storage location.', 'أضف أول مخزن أو موقع تخزين.')}</p>}</div>
+      </div>}
+
+      {!loading && tab === 'partners' && <div className="grid gap-4 lg:grid-cols-[minmax(260px,0.8fr)_1.2fr]">
+        <form onSubmit={addPartner} className={`${panel} space-y-3`}><h3 className="font-semibold text-white">{t('Add business partner', 'إضافة جهة تعامل')}</h3><div><label className={label}>{t('Company / partner name', 'اسم الشركة / الجهة')}</label><input className={field} required value={partnerForm.name} onChange={e=>setPartnerForm({...partnerForm,name:e.target.value})} /></div><div><label className={label}>{t('Partner type', 'نوع الجهة')}</label><select className={field} value={partnerForm.partnerType} onChange={e=>setPartnerForm({...partnerForm,partnerType:e.target.value})}><option value="supplier">{t('Supplier', 'مورد')}</option><option value="customer">{t('Customer', 'عميل')}</option><option value="both">{t('Both', 'كلاهما')}</option></select></div><div><label className={label}>{t('Phone (optional)', 'الهاتف (اختياري)')}</label><input className={field} value={partnerForm.phone} onChange={e=>setPartnerForm({...partnerForm,phone:e.target.value})} /></div><div><label className={label}>{t('Email (optional)', 'البريد الإلكتروني (اختياري)')}</label><input className={field} type="email" value={partnerForm.email} onChange={e=>setPartnerForm({...partnerForm,email:e.target.value})} /></div><button disabled={busy} className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">{t('Add partner', 'إضافة الجهة')}</button></form>
+        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Suppliers & customers', 'الموردون والعملاء')} ({partners.length})</h3>{partners.map(partner=><div key={partner.id} className="border-b border-slate-800 py-3"><p className="font-medium text-white">{partner.name}</p><p className="text-xs text-slate-500">{partner.partner_type} {partner.phone ? '· '+partner.phone : ''}</p></div>)}{!partners.length && <p className="py-6 text-sm text-slate-500">{t('No partners added yet.', 'لم تتم إضافة جهات تعامل بعد.')}</p>}</div>
+      </div>}
+
+      {!loading && tab === 'transactions' && <div className="space-y-4">
+        <form onSubmit={addTransaction} className={`${panel} space-y-3`}><div className="flex items-center justify-between"><h3 className="font-semibold text-white">{t('Record a transaction', 'تسجيل معاملة')}</h3><span className="text-xs text-slate-500">{t('Creates a draft first', 'تنشئ مسودة أولاً')}</span></div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><div><label className={label}>{t('Type', 'النوع')}</label><select className={field} value={txForm.transactionType} onChange={e=>setTxForm({...txForm,transactionType:e.target.value,partnerId:'',sourceLocationId:'',destinationLocationId:''})}><option value="purchase">{t('Purchase / receive', 'شراء / استلام')}</option><option value="sale">{t('Sale / dispatch', 'بيع / صرف')}</option><option value="transfer">{t('Warehouse transfer', 'تحويل بين المخازن')}</option></select></div><div><label className={label}>{t('Date', 'التاريخ')}</label><input className={field} type="date" required value={txForm.transactionDate} onChange={e=>setTxForm({...txForm,transactionDate:e.target.value})} /></div><div><label className={label}>{t('Reference / invoice no.', 'المرجع / رقم الفاتورة')}</label><input className={field} value={txForm.referenceNumber} onChange={e=>setTxForm({...txForm,referenceNumber:e.target.value})} /></div><div><label className={label}>{t('Currency', 'العملة')}</label><select className={field} value={txForm.currencyCode} onChange={e=>setTxForm({...txForm,currencyCode:e.target.value})}><option>USD</option><option>EGP</option><option>EUR</option><option>GBP</option><option>SAR</option><option>AED</option></select></div></div>
+          {txForm.transactionType !== 'transfer' && <div><label className={label}>{t('Supplier / customer', 'المورد / العميل')}</label><select className={field} value={txForm.partnerId} onChange={e=>setTxForm({...txForm,partnerId:e.target.value})}><option value="">{t('Select partner (optional)', 'اختر جهة التعامل (اختياري)')}</option>{partners.filter(p=>p.partner_type==='both'||p.partner_type===(txForm.transactionType==='purchase'?'supplier':'customer')).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
+          <div className="grid gap-3 sm:grid-cols-2"><div><label className={label}>{txForm.transactionType==='sale'||txForm.transactionType==='transfer'?t('From location','من الموقع'):t('Receive into','الاستلام في')}</label><select required={txForm.transactionType!=='purchase'} className={field} value={txForm.sourceLocationId} onChange={e=>setTxForm({...txForm,sourceLocationId:e.target.value})}><option value="">{t('Select location','اختر الموقع')}</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></div>{txForm.transactionType!=='sale' && <div><label className={label}>{t('Destination location', 'الموقع المستلم')}</label><select required className={field} value={txForm.destinationLocationId} onChange={e=>setTxForm({...txForm,destinationLocationId:e.target.value})}><option value="">{t('Select destination','اختر الوجهة')}</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></div>}</div>
+          <div className="grid gap-3 sm:grid-cols-4"><div className="sm:col-span-2"><label className={label}>{t('Item', 'الصنف')}</label><select required className={field} value={txForm.itemId} onChange={e=>setTxForm({...txForm,itemId:e.target.value})}><option value="">{t('Select item','اختر الصنف')}</option>{items.filter(i=>i.is_active).map(i=><option key={i.id} value={i.id}>{i.name} ({i.base_unit})</option>)}</select></div><div><label className={label}>{t('Quantity', 'الكمية')}</label><input required min="0.0001" step="0.0001" type="number" className={field} value={txForm.quantity} onChange={e=>setTxForm({...txForm,quantity:e.target.value})} /></div><div><label className={label}>{t('Unit price', 'سعر الوحدة')}</label><input min="0" step="0.0001" type="number" className={field} value={txForm.unitPrice} onChange={e=>setTxForm({...txForm,unitPrice:e.target.value})} /></div></div>
+          <div><label className={label}>{t('Notes', 'ملاحظات')}</label><input className={field} value={txForm.notes} onChange={e=>setTxForm({...txForm,notes:e.target.value})} /></div>
+          <button disabled={busy || !items.length || !locations.length} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{t('Save transaction draft', 'حفظ مسودة المعاملة')}</button>
+          {(!items.length || !locations.length) && <p className="text-xs text-amber-300">{t('Add at least one item and one storage location before recording transactions.', 'أضف صنفاً واحداً وموقع تخزين واحداً على الأقل قبل تسجيل المعاملات.')}</p>}
+        </form>
+        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Recent transactions', 'أحدث المعاملات')}</h3>{transactions.length ? <div className="space-y-2">{transactions.map(tx=><div key={tx.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 p-3 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{transactionLabel(tx.transaction_type)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${tx.status==='posted'?'bg-emerald-500/10 text-emerald-300':'bg-amber-500/10 text-amber-300'}`}>{tx.status}</span></div><p className="mt-1 text-xs text-slate-500">{tx.reference_number || tx.id.slice(0,8)} · {tx.transaction_date} · {tx.business_transaction_lines?.length || 0} {t('line(s)','بند')}</p><p className="mt-1 text-xs text-slate-400">{tx.business_transaction_lines?.map(line=>`${itemById[line.item_id]?.name || 'Item'} × ${line.quantity}`).join(', ')}</p></div>{tx.status==='draft' && <button disabled={busy} onClick={()=>postTransaction(tx.id)} className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Post & update stock','ترحيل وتحديث المخزون')}</button>}</div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No transactions recorded yet.', 'لم يتم تسجيل معاملات بعد.')}</p>}</div>
+      </div>}
+    </section>
+  );
+}
