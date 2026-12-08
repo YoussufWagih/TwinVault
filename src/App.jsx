@@ -1372,7 +1372,7 @@ setOrganizationError('');
                   ['supplierName', 'Supplier name', 'اسم المورد'],
                   ['factoryName', 'Factory name', 'اسم المصنع'],
                   ['factoryRegion', 'Factory location / region', 'موقع المصنع / المنطقة'],
-                  ['material', 'Material', 'الخامة'],
+                  ['material', 'Materials / products', 'الخامات / المنتجات'],
                   ['sku', 'SKU / product code', 'رمز المنتج'],
                   ['unitCost', 'Unit cost', 'تكلفة الوحدة', false, 'number'],
                   ['netSpend', 'Net spend / invoice total', 'صافي الإنفاق / إجمالي الفاتورة', false, 'number'],
@@ -1427,7 +1427,13 @@ setOrganizationError('');
                             type="text"
                             dir="auto"
                             value={item.description}
-                            onChange={(event) => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.map((line, lineIndex) => lineIndex === index ? { ...line, description: event.target.value, descriptionConfidence: null } : line) }))}
+                            onChange={(event) => setInvoiceForm((current) => {
+                              const lineItems = current.lineItems.map((line, lineIndex) => lineIndex === index
+                                ? { ...line, description: event.target.value, descriptionConfidence: null }
+                                : line);
+                              const materials = [...new Set(lineItems.map((line) => line.description.trim()).filter(Boolean))];
+                              return { ...current, lineItems, material: materials.join(', ') };
+                            })}
                             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
                           />
                           {typeof item.descriptionConfidence === 'number' && item.descriptionConfidence < 0.85 && (
@@ -1454,7 +1460,11 @@ setOrganizationError('');
                         <div className="sm:col-span-1 flex items-end">
                           <button
                             type="button"
-                            onClick={() => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.filter((_, lineIndex) => lineIndex !== index) }))}
+                            onClick={() => setInvoiceForm((current) => {
+                              const lineItems = current.lineItems.filter((_, lineIndex) => lineIndex !== index);
+                              const materials = [...new Set(lineItems.map((line) => line.description.trim()).filter(Boolean))];
+                              return { ...current, lineItems, material: materials.join(', ') };
+                            })}
                             aria-label={t('Remove line item', 'حذف البند')}
                             className="w-full rounded-lg border border-rose-900/70 px-2 py-2 text-xs text-rose-300 hover:bg-rose-950/40"
                           >
