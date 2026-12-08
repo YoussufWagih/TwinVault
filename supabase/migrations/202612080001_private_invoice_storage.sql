@@ -45,3 +45,16 @@ using (
     else false
   end
 );
+
+-- Permit a member to clean up their own upload if metadata registration fails.
+create policy "private invoice files: uploader can delete own files"
+on storage.objects for delete to authenticated
+using (
+  bucket_id = 'private-invoices'
+  and (storage.foldername(name))[2] = (select auth.uid())::text
+  and case
+    when (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    then (select private.is_org_member(((storage.foldername(name))[1])::uuid))
+    else false
+  end
+);
