@@ -51,6 +51,15 @@ const transactionSchema = z.object({
   })).min(1).max(200),
 });
 
+const billOfMaterialsSchema = z.object({
+  organizationId: organizationIdSchema,
+  finishedItemId: z.string().uuid(),
+  lines: z.array(z.object({
+    componentItemId: z.string().uuid(),
+    quantityPerUnit: z.number().finite().positive(),
+  })).min(1).max(200),
+});
+
 const productionOrderSchema = z.object({
   organizationId: organizationIdSchema,
   orderNumber: z.string().trim().max(120).optional().nullable(),
@@ -216,6 +225,45 @@ router.post('/transactions/:transactionId/post', async (req, res, next) => {
       throw error;
     }
     return res.json({ result: data });
+  } catch (error) { return next(error); }
+});
+
+router.get('/bills-of-materials', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('bill_of_material_lines')
+      .select('id,organization_id,finished_item_id,component_item_id,quantity_per_unit,notes,created_at')
+      .eq('organization_id', parsed.data)
+      .order('finished_item_id').order('created_at');
+    if (error) throw error;
+    return res.json({ billsOfMaterials: data ?? [] });
+  } catch (error) { return next(error); }
+});
+
+router.post('/bills-of-materials', async (req, res, next) => {
+  const parsed = billOfMaterialsSchema.safeParse(req.body);
+  if (!parsed.success) return sendValidationError(res, parsed, 'Invalid bill of materials.');
+  const input = parsed.data;
+  const componentIds = input.lines.map((line) => line.componentItemId);
+  if (new Set(componentIds).size !== componentIds.length) {
+    return res.status(400).json({ error: 'Each component can appear only once in a bill of materials.' });
+  }
+  try {
+    const { data, error } = await req.supabase.rpc('save_bill_of_material', {
+      input_organization_id: input.organizationId,
+      input_finished_item_id: input.finishedItemId,
+      input_lines: input.lines.map((line) => ({
+        componentItemId: line.componentItemId,
+        quantityPerUnit: line.quantityPerUnit,
+      })),
+    });
+    if (error) {
+      if (error.code === '42501') return res.status(403).json({ error: 'Only workspace managers can edit bills of materials.' });
+      if (['22023', '23503', '23514', '22P02'].includes(error.code)) return res.status(400).json({ error: error.message || 'The bill of materials is invalid.' });
+      throw error;
+    }
+    return res.json({ savedComponents: data });
   } catch (error) { return next(error); }
 });
 
