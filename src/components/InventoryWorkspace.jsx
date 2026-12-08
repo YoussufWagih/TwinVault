@@ -21,6 +21,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
   const [itemForm, setItemForm] = useState({ name: '', sku: '', itemType: 'raw_material', baseUnit: 'pcs', reorderLevel: '0' });
   const [partnerForm, setPartnerForm] = useState({ name: '', partnerType: 'supplier', phone: '', email: '' });
   const [locationForm, setLocationForm] = useState({ name: '', locationType: 'warehouse', address: '' });
+  const [txLines, setTxLines] = useState([{ itemId: '', quantity: '1', unitPrice: '' }]);
   const [txForm, setTxForm] = useState({
     transactionType: 'purchase', transactionDate: new Date().toISOString().slice(0, 10),
     partnerId: '', sourceLocationId: '', destinationLocationId: '', referenceNumber: '',
@@ -84,11 +85,11 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
   const addTransaction = async (e) => {
     e.preventDefault();
     const type = txForm.transactionType;
-    const lines = [{
-      itemId: txForm.itemId, quantity: Number(txForm.quantity),
-      unitPrice: txForm.unitPrice === '' ? null : Number(txForm.unitPrice),
-      lineTotal: txForm.unitPrice === '' ? null : Number((Number(txForm.quantity) * Number(txForm.unitPrice)).toFixed(2)),
-    }];
+    const lines = txLines.map(line => ({
+      itemId: line.itemId, quantity: Number(line.quantity),
+      unitPrice: line.unitPrice === '' ? null : Number(line.unitPrice),
+      lineTotal: line.unitPrice === '' ? null : Number((Number(line.quantity) * Number(line.unitPrice)).toFixed(2)),
+    }));
     const body = {
       organizationId, transactionType: type, transactionDate: txForm.transactionDate,
       partnerId: txForm.partnerId || null,
@@ -99,7 +100,8 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
     };
     await submit('/api/v1/inventory/transactions', body, t('Draft transaction created. Post it when you are ready to update stock.', 'تم إنشاء مسودة المعاملة. رحّلها عندما تكون مستعداً لتحديث المخزون.'));
     setTab('transactions');
-    setTxForm(current => ({ ...current, referenceNumber: '', quantity: '1', unitPrice: '', notes: '' }));
+    setTxForm(current => ({ ...current, referenceNumber: '', notes: '' }));
+    setTxLines([{ itemId: '', quantity: '1', unitPrice: '' }]);
   };
   const postTransaction = async (id) => {
     if (!window.confirm(t('Post this transaction? This permanently records its stock movements.', 'هل تريد ترحيل هذه المعاملة؟ سيؤدي ذلك إلى تسجيل حركات المخزون نهائياً.'))) return;
@@ -184,7 +186,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><div><label className={label}>{t('Type', 'النوع')}</label><select className={field} value={txForm.transactionType} onChange={e=>setTxForm({...txForm,transactionType:e.target.value,partnerId:'',sourceLocationId:'',destinationLocationId:''})}><option value="purchase">{t('Purchase / receive', 'شراء / استلام')}</option><option value="sale">{t('Sale / dispatch', 'بيع / صرف')}</option><option value="transfer">{t('Warehouse transfer', 'تحويل بين المخازن')}</option></select></div><div><label className={label}>{t('Date', 'التاريخ')}</label><input className={field} type="date" required value={txForm.transactionDate} onChange={e=>setTxForm({...txForm,transactionDate:e.target.value})} /></div><div><label className={label}>{t('Reference / invoice no.', 'المرجع / رقم الفاتورة')}</label><input className={field} value={txForm.referenceNumber} onChange={e=>setTxForm({...txForm,referenceNumber:e.target.value})} /></div><div><label className={label}>{t('Currency', 'العملة')}</label><select className={field} value={txForm.currencyCode} onChange={e=>setTxForm({...txForm,currencyCode:e.target.value})}><option>USD</option><option>EGP</option><option>EUR</option><option>GBP</option><option>SAR</option><option>AED</option></select></div></div>
           {txForm.transactionType !== 'transfer' && <div><label className={label}>{t('Supplier / customer', 'المورد / العميل')}</label><select required={txForm.transactionType!=='transfer'} className={field} value={txForm.partnerId} onChange={e=>setTxForm({...txForm,partnerId:e.target.value})}><option value="">{t('Select partner (optional)', 'اختر جهة التعامل (اختياري)')}</option>{partners.filter(p=>p.partner_type==='both'||p.partner_type===(txForm.transactionType==='purchase'?'supplier':'customer')).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
           <div className="grid gap-3 sm:grid-cols-2">{['sale','transfer'].includes(txForm.transactionType) && <div><label className={label}>{t('From location','من الموقع')}</label><select required className={field} value={txForm.sourceLocationId} onChange={e=>setTxForm({...txForm,sourceLocationId:e.target.value})}><option value="">{t('Select location','اختر الموقع')}</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></div>}{['purchase','transfer'].includes(txForm.transactionType) && <div><label className={label}>{t('Destination / receiving location', 'الموقع المستلم')}</label><select required className={field} value={txForm.destinationLocationId} onChange={e=>setTxForm({...txForm,destinationLocationId:e.target.value})}><option value="">{t('Select destination','اختر الوجهة')}</option>{locations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></div>}</div>
-          <div className="grid gap-3 sm:grid-cols-4"><div className="sm:col-span-2"><label className={label}>{t('Item', 'الصنف')}</label><select required className={field} value={txForm.itemId} onChange={e=>setTxForm({...txForm,itemId:e.target.value})}><option value="">{t('Select item','اختر الصنف')}</option>{items.filter(i=>i.is_active).map(i=><option key={i.id} value={i.id}>{i.name} ({i.base_unit})</option>)}</select></div><div><label className={label}>{t('Quantity', 'الكمية')}</label><input required min="0.0001" step="0.0001" type="number" className={field} value={txForm.quantity} onChange={e=>setTxForm({...txForm,quantity:e.target.value})} /></div><div><label className={label}>{t('Unit price', 'سعر الوحدة')}</label><input min="0" step="0.0001" type="number" className={field} value={txForm.unitPrice} onChange={e=>setTxForm({...txForm,unitPrice:e.target.value})} /></div></div>
+          <div className="space-y-2"><div className="flex items-center justify-between"><label className={label}>{t('Transaction items', 'أصناف المعاملة')}</label><button type="button" onClick={() => setTxLines(current => [...current, { itemId: '', quantity: '1', unitPrice: '' }])} className="text-xs font-semibold text-indigo-400">+ {t('Add another item', 'إضافة صنف آخر')}</button></div>{txLines.map((line,index)=><div key={index} className="grid gap-2 rounded-xl border border-slate-800 p-3 sm:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]"><div><label className={label}>{t('Item', 'الصنف')}</label><select required className={field} value={line.itemId} onChange={e=>setTxLines(current=>current.map((row,i)=>i===index?{...row,itemId:e.target.value}:row))}><option value="">{t('Select item','اختر الصنف')}</option>{items.filter(i=>i.is_active).map(i=><option key={i.id} value={i.id}>{i.name} ({i.base_unit})</option>)}</select></div><div><label className={label}>{t('Quantity', 'الكمية')}</label><input required min="0.0001" step="0.0001" type="number" className={field} value={line.quantity} onChange={e=>setTxLines(current=>current.map((row,i)=>i===index?{...row,quantity:e.target.value}:row))} /></div><div><label className={label}>{t('Unit price', 'سعر الوحدة')}</label><input min="0" step="0.0001" type="number" className={field} value={line.unitPrice} onChange={e=>setTxLines(current=>current.map((row,i)=>i===index?{...row,unitPrice:e.target.value}:row))} /></div><div className="flex items-end"><button type="button" disabled={txLines.length===1} onClick={()=>setTxLines(current=>current.filter((_,i)=>i!==index))} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-400 disabled:opacity-30">{t('Remove','حذف')}</button></div></div>)}</div>
           <div><label className={label}>{t('Notes', 'ملاحظات')}</label><input className={field} value={txForm.notes} onChange={e=>setTxForm({...txForm,notes:e.target.value})} /></div>
           <button disabled={busy || !items.length || !locations.length} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{t('Save transaction draft', 'حفظ مسودة المعاملة')}</button>
           {(!items.length || !locations.length) && <p className="text-xs text-amber-300">{t('Add at least one item and one storage location before recording transactions.', 'أضف صنفاً واحداً وموقع تخزين واحداً على الأقل قبل تسجيل المعاملات.')}</p>}
