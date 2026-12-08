@@ -351,7 +351,7 @@ setOrganizationError('');
   const [invoiceFormError, setInvoiceFormError] = useState('');
   const [invoiceForm, setInvoiceForm] = useState({
     invoiceNumber: '',
-    invoiceDate: new Date().toISOString().slice(0, 10),
+    invoiceDate: '',
     buyerName: '',
     supplierName: '',
     factoryName: '',
@@ -477,7 +477,7 @@ setOrganizationError('');
       if (!result.invoice) throw new Error('The invoice was not returned by the server.');
       setInvoiceForm({
         invoiceNumber: '',
-        invoiceDate: new Date().toISOString().slice(0, 10),
+        invoiceDate: '',
         buyerName: '',
         supplierName: '',
         factoryName: '',
@@ -894,7 +894,14 @@ setOrganizationError('');
             </div>
             <button
               type="button"
-              onClick={() => { setInvoiceFormError(''); setShowInvoiceForm(true); }}
+              onClick={() => {
+                setInvoiceFormError('');
+                setInvoiceForm((current) => ({
+                  ...current,
+                  invoiceDate: new Date().toISOString().slice(0, 10),
+                }));
+                setShowInvoiceForm(true);
+              }}
               disabled={!selectedOrganizationId}
               className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-950/20"
             >
