@@ -1724,6 +1724,33 @@ setOrganizationError('');
                     <div className="text-slate-200 font-medium">{selectedRecord.material}</div>
                     <div className="text-xs font-mono text-slate-400 mt-0.5">{selectedRecord.sku} • Capacity: {selectedRecord.capacity}</div>
                   </div>
+                  {(selectedRecord.lineItems || []).length > 0 && (
+                    <div className="pt-2 border-t border-slate-800">
+                      <div className="text-xs text-slate-500 mb-2">{t('Invoice line items', 'بنود الفاتورة')}</div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="text-slate-500">
+                            <tr>
+                              <th className="py-1 pe-2 font-medium">{t('Description', 'الوصف')}</th>
+                              <th className="py-1 px-2 font-medium text-end">{t('Qty', 'الكمية')}</th>
+                              <th className="py-1 px-2 font-medium text-end">{t('Unit price', 'سعر الوحدة')}</th>
+                              <th className="py-1 ps-2 font-medium text-end">{t('Total', 'الإجمالي')}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800 text-slate-200">
+                            {selectedRecord.lineItems.map((item, index) => (
+                              <tr key={index}>
+                                <td className="py-2 pe-2" dir="auto">{item.description || '—'}</td>
+                                <td className="py-2 px-2 text-end tabular-nums">{item.quantity ?? '—'}</td>
+                                <td className="py-2 px-2 text-end tabular-nums">{item.unitPrice ?? '—'}</td>
+                                <td className="py-2 ps-2 text-end tabular-nums">{item.amount ?? '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                   <div className="pt-2 border-t border-slate-800">
                     <div className="text-xs text-slate-500 mb-1.5">{t('Bilingual Search Tags', 'وسوم البحث باللغتين')}</div>
                     <div className="flex flex-wrap gap-1.5">
