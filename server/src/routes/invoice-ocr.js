@@ -20,7 +20,7 @@ function readField(fields, key) {
   return null;
 }
 
-function normalizeInvoiceDate(field) {
+export function normalizeInvoiceDate(field) {
   if (!field) return null;
 
   const candidates = [field.valueDate, field.valueString, field.content];
