@@ -581,6 +581,30 @@ setOrganizationError('');
         method: 'POST',
       });
       const extracted = result.extraction || {};
+      const extractedLineItems = (extracted.lineItems || []).map((item) => ({
+        description: item.description || '',
+        quantity: item.quantity == null ? '' : String(item.quantity),
+        unitPrice: item.unitPrice == null ? '' : String(item.unitPrice),
+        amount: item.amount == null ? '' : String(item.amount),
+      }));
+      const toNumberOrNull = (value) => {
+        if (value == null || String(value).trim() === '') return null;
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      const itemTotals = extractedLineItems.map((item) => {
+        const detectedAmount = toNumberOrNull(item.amount);
+        if (detectedAmount != null) return detectedAmount;
+        const quantity = toNumberOrNull(item.quantity);
+        const unitPrice = toNumberOrNull(item.unitPrice);
+        return quantity != null && unitPrice != null ? quantity * unitPrice : null;
+      });
+      const calculatedTotal = itemTotals.length > 0 && itemTotals.every((amount) => amount != null)
+        ? itemTotals.reduce((sum, amount) => sum + amount, 0)
+        : null;
+      const materials = [...new Set(
+        extractedLineItems.map((item) => item.description.trim()).filter(Boolean)
+      )];
       setInvoiceForm({
         invoiceNumber: extracted.invoiceNumber || '',
         invoiceDate: extracted.invoiceDate || '',
@@ -588,20 +612,20 @@ setOrganizationError('');
         supplierName: extracted.supplierName || '',
         factoryName: '',
         factoryRegion: '',
-        material: extracted.material || '',
+        material: materials.length ? materials.join(', ') : (extracted.material || ''),
         sku: '',
-        unitCost: extracted.unitCost == null ? '' : String(extracted.unitCost),
-        netSpend: extracted.netSpend == null ? '' : String(extracted.netSpend),
+        // Do not copy the first product's price into a multi-product invoice header.
+        unitCost: extractedLineItems.length > 1
+          ? ''
+          : (extracted.unitCost == null ? '' : String(extracted.unitCost)),
+        netSpend: extracted.netSpend != null
+          ? String(extracted.netSpend)
+          : (calculatedTotal == null ? '' : String(calculatedTotal)),
         marginPercent: '',
         industry: '',
         capacity: '',
         ocrNotes: extracted.rawText || '',
-        lineItems: (extracted.lineItems || []).map((item) => ({
-          description: item.description || '',
-          quantity: item.quantity == null ? '' : String(item.quantity),
-          unitPrice: item.unitPrice == null ? '' : String(item.unitPrice),
-          amount: item.amount == null ? '' : String(item.amount),
-        })),
+        lineItems: extractedLineItems,
       });
       setInvoiceFormError('');
       setShowInvoiceForm(true);
@@ -1365,6 +1389,11 @@ setOrganizationError('');
                       onChange={(event) => setInvoiceForm((current) => ({ ...current, [key]: event.target.value }))}
                       className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                     />
+                    {key === 'unitCost' && (invoiceForm.lineItems || []).length > 1 && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {t('Multiple products detected: review each unit price below. This invoice-level field is intentionally left blank.', 'تم اكتشاف عدة منتجات: راجع سعر وحدة كل منتج بالأسفل. تُرك هذا الحقل فارغاً لأنه لا توجد تكلفة وحدة واحدة للفاتورة كلها.')}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>
