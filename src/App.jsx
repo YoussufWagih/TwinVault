@@ -1104,7 +1104,7 @@ setOrganizationError('');
                   <li key={doc.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5">
                     <div className="min-w-0">
                       <p className="text-sm text-slate-200 truncate">{doc.original_filename}</p>
-                      <p className="text-[11px] text-slate-500">{(doc.size_bytes / (1024 * 1024)).toFixed(2)} MB · {new Date(doc.created_at).toLocaleString()}</p>
+                      <p className="text-[11px] text-slate-500">{(doc.size_bytes / (1024 * 1024)).toFixed(2)} MB · {doc.created_at.slice(0, 10)}</p>
                     </div>
                     <button
                       type="button"
