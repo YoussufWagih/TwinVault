@@ -36,5 +36,8 @@ jobs:
       - name: Check API JavaScript syntax
         run: npm run api:check
 
+      - name: Run API unit tests
+        run: npm test --prefix server
+
       - name: Build frontend
         run: npm run build
