@@ -1,0 +1,1383 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { isSupabaseConfigured, supabaseAuth } from './lib/supabase';
+import { apiRequest } from './lib/api';
+import {
+  ShieldCheck,
+  Search,
+  FileText,
+  Upload,
+  Lock,
+  Globe,
+  CheckCircle2,
+  X,
+  Building2,
+  Factory,
+  DollarSign,
+  Eye,
+  Download,
+  Briefcase,
+  Sparkles,
+  ArrowRightLeft,
+  Filter,
+  Send,
+  GraduationCap,
+  Award,
+  Layers,
+  AlertCircle,
+  Moon,
+  Sun,
+  LogOut,
+  Loader2
+} from 'lucide-react';
+
+// ============================================================================
+// 1. BILINGUAL SEARCH ENGINE (ENGLISH + ARABIC NORMALIZATION & ALIASES)
+// ============================================================================
+
+/**
+ * Normalizes Arabic text by unifying Alef variants, Teh Marbuta, Alef Maksura,
+ * and stripping diacritics (Tashkeel) so queries match forgivingly.
+ */
+function normalizeArabic(text) {
+  if (!text) return '';
+  return text
+    .toString()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '') // Strip Arabic diacritics
+    .replace(/[أإآ]/g, 'ا')                // Normalize Alef
+    .replace(/ة/g, 'ه')                    // Normalize Teh Marbuta
+    .replace(/ى/g, 'ي')                    // Normalize Alef Maksura
+    .replace(/[ـ]/g, '')                   // Remove Tatweel
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .trim();
+}
+
+/**
+ * Cross-language alias dictionary mapping English <-> Arabic supply chain terms.
+ */
+const BILINGUAL_ALIASES = [
+  ['cotton', 'قطن'],
+  ['organic', 'عضوي'],
+  ['bamboo', 'خيزران'],
+  ['polyester', 'بوليستر'],
+  ['recycled', 'معاد تدويره'],
+  ['packaging', 'تغليف'],
+  ['mahalla', 'المحلة', 'المحله'],
+  ['cairo', 'القاهرة', 'القاهره'],
+  ['nordstrom', 'نوردستروم'],
+  ['linen', 'كتان'],
+  ['leather', 'جلد'],
+  ['textiles', 'منسوجات', 'نسيج'],
+  ['apparel', 'ملابس'],
+  ['hm', 'h&m', 'اتش اند ام']
+];
+
+/**
+ * Checks if a searchable text block matches a user query using both
+ * normalized direct matching and bilingual alias expansion.
+ */
+function matchesBilingualQuery(searchableText, query) {
+  if (!query || !query.trim()) return true;
+  const normText = normalizeArabic(searchableText);
+  const normQuery = normalizeArabic(query);
+  if (normText.includes(normQuery)) return true;
+
+  // Match mixed-language and multi-word searches token by token. Every query
+  // token must be represented directly or by one of its bilingual aliases.
+  const tokens = normQuery.split(/[\s,،;؛/]+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((token) => {
+    if (normText.includes(token)) return true;
+    const group = BILINGUAL_ALIASES.find((terms) =>
+      terms.map(normalizeArabic).some((term) => term === token || term.includes(token) || token.includes(term))
+    );
+    return Boolean(group && group.map(normalizeArabic).some((term) => normText.includes(term)));
+  });
+}
+
+// ============================================================================
+// 2. PUBLIC INDEX DEMO DATASET
+// ============================================================================
+
+const INITIAL_PUBLIC_FIRMS = [
+  {
+    id: 'PUB-01',
+    firmName: 'Delta Nile Apparel OEM',
+    location: 'Cairo, Egypt',
+    industry: 'Textiles & Apparel',
+    materials: ['100% GOTS Organic Combed Cotton', 'Egyptian Long-Staple Cotton'],
+    monthlyCapacity: '45,000 yds / mo',
+    certifications: ['GOTS', 'OEKO-TEX'],
+    openInternships: ['Supply Chain QA Intern', 'Textile Sourcing Trainee'],
+    verifiedDate: '2026-11-14',
+    arabicKeywords: 'قطن عضوي ملابس القاهرة'
+  },
+  {
+    id: 'PUB-02',
+    firmName: 'Mediterranean Looms Ltd.',
+    location: 'Alexandria, Egypt',
+    industry: 'Textiles & Apparel',
+    materials: ['Recycled Polyester & Bamboo Blend', 'Eco-Viscose'],
+    monthlyCapacity: '60,000 yds / mo',
+    certifications: ['OEKO-TEX', 'ISO 9001'],
+    openInternships: ['ESG Compliance Intern'],
+    verifiedDate: '2026-10-28',
+    arabicKeywords: 'خيزران بوليستر معاد تدويره منسوجات'
+  },
+  {
+    id: 'PUB-03',
+    firmName: 'Pharos Pack & Print',
+    location: 'Alexandria, Egypt',
+    industry: 'Sustainable Packaging',
+    materials: ['FSC Recycled Rigid Packaging', 'Biodegradable Mailers'],
+    monthlyCapacity: '250,000 units / mo',
+    certifications: ['ISO 9001', 'FSC'],
+    openInternships: ['Packaging Design Intern'],
+    verifiedDate: '2025-06-05',
+    arabicKeywords: 'تغليف معاد تدويره'
+  }
+];
+
+// ============================================================================
+// 3. MAIN APPLICATION COMPONENT
+// ============================================================================
+
+export default function App() {
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
+    // Organization workspace state
+  const [organizations, setOrganizations] = useState([]);
+  const [selectedOrganizationId, setSelectedOrganizationId] = useState('');
+  const [organizationLoading, setOrganizationLoading] = useState(false);
+  const [organizationBusy, setOrganizationBusy] = useState(false);
+  const [organizationName, setOrganizationName] = useState('');
+  const [organizationError, setOrganizationError] = useState('');
+  const [organizationLoadError, setOrganizationLoadError] = useState('');
+  const [organizationReloadKey, setOrganizationReloadKey] = useState(0);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabaseAuth) {
+      setAuthLoading(false);
+      return undefined;
+    }
+
+    let mounted = true;
+    supabaseAuth.auth.getSession().then(({ data, error }) => {
+      if (!mounted) return;
+      if (error) setAuthError(error.message);
+      setSession(data?.session ?? null);
+      setAuthLoading(false);
+    });
+
+    const { data: authListener } = supabaseAuth.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setAuthError('');
+    });
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+  let cancelled = false;
+
+  const loadOrganizations = async () => {
+    if (!session?.access_token) {
+      setOrganizations([]);
+      setSelectedOrganizationId('');
+      setOrganizationLoading(false);
+      setOrganizationLoadError('');
+      setOrganizationError('');
+      return;
+    }
+
+    setOrganizationLoading(true);
+    setOrganizationLoadError('');
+
+    try {
+      const result = await apiRequest('/api/v1/organizations', {
+        accessToken: session.access_token,
+      });
+
+      if (cancelled) return;
+
+      const memberships = result.organizations || [];
+      setOrganizations(memberships);
+
+      setSelectedOrganizationId((current) => {
+        const stillAvailable = memberships.some(
+          (membership) => membership.organizations?.id === current
+        );
+
+        return stillAvailable
+          ? current
+          : memberships[0]?.organizations?.id || '';
+      });
+    } catch (error) {
+      if (!cancelled) {
+        setOrganizationLoadError(error.message || 'Could not load organizations.');
+      }
+    } finally {
+      if (!cancelled) setOrganizationLoading(false);
+    }
+  };
+
+  loadOrganizations();
+
+  return () => {
+    cancelled = true;
+  };
+}, [session?.access_token, organizationReloadKey]);
+
+  const handleAuthSubmit = async (event) => {
+    event.preventDefault();
+    if (!supabaseAuth) return;
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await supabaseAuth.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+        if (data.session) {
+          setSession(data.session);
+        } else {
+          setAuthNotice(isArabic
+            ? 'تم إنشاء الحساب. تحقق من بريدك الإلكتروني لتأكيده، ثم سجّل الدخول.'
+            : 'Account created. Check your email to confirm it, then sign in.');
+          setAuthMode('signin');
+        }
+      } else {
+        const { data, error } = await supabaseAuth.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+        setSession(data.session);
+      }
+    } catch (error) {
+      setAuthError(error.message || (isArabic ? 'تعذر تسجيل الدخول.' : 'Authentication failed.'));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!supabaseAuth) return;
+    const { error } = await supabaseAuth.auth.signOut();
+    if (error) setAuthError(error.message);
+    else {
+      setSession(null);
+      setPrivateRecords([]);
+      setSelectedRecord(null);
+      setActiveApp('vault');
+    }
+  };
+    const handleCreateOrganization = async (event) => {
+    event.preventDefault();
+
+    if (!session?.access_token || !organizationName.trim()) return;
+
+    setOrganizationBusy(true);
+    setOrganizationLoadError('');
+setOrganizationError('');
+
+    try {
+      const result = await apiRequest('/api/v1/organizations', {
+        accessToken: session.access_token,
+        method: 'POST',
+        body: { name: organizationName.trim() },
+      });
+
+      const refreshed = await apiRequest('/api/v1/organizations', {
+        accessToken: session.access_token,
+      });
+
+      const memberships = refreshed.organizations || [];
+
+      setOrganizations(memberships);
+      setSelectedOrganizationId(result.organizationId);
+      setOrganizationName('');
+    } catch (error) {
+      setOrganizationError(
+        error.message || 'Could not create your organization.'
+      );
+    } finally {
+      setOrganizationBusy(false);
+    }
+  };
+
+  // Top-level app switcher: 'vault' (APP 1) or 'public' (APP 2)
+  const [activeApp, setActiveApp] = useState('vault');
+  const [language, setLanguage] = useState('en');
+  const [isDarkMode, setIsDarkMode] = useState(() => {
+    try {
+      const savedTheme = window.localStorage.getItem('twinvault-theme');
+      return savedTheme ? savedTheme === 'dark' : true;
+    } catch { return true; }
+  });
+  const toggleDarkMode = () => {
+    setIsDarkMode((current) => {
+      const next = !current;
+      try { window.localStorage.setItem('twinvault-theme', next ? 'dark' : 'light'); } catch { /* Storage may be unavailable. */ }
+      return next;
+    });
+  };
+  const isArabic = language === 'ar';
+  const t = (english, arabic) => (isArabic ? arabic : english);
+
+  // APP 1: Internal Vault State
+  // Private records start empty. Demo invoices must never be presented as a signed-in
+  // company's real records; the next integration step will load these through the API.
+  const [privateRecords, setPrivateRecords] = useState([]);
+  const [vaultQuery, setVaultQuery] = useState('');
+  const [vaultFilter, setVaultFilter] = useState('all'); // all | synced | private | 2026 | 2025
+  const [selectedRecord, setSelectedRecord] = useState(null);
+  const [syncFeedback, setSyncFeedback] = useState(null);
+  const [pendingPublish, setPendingPublish] = useState(null);
+
+  // APP 2: Public Index State
+  const [publicFirms, setPublicFirms] = useState(INITIAL_PUBLIC_FIRMS);
+  const [publicQuery, setPublicQuery] = useState('');
+  const [industryFilter, setIndustryFilter] = useState('All');
+  const [certFilter, setCertFilter] = useState('All');
+  const [internshipsOnly, setInternshipsOnly] = useState(false);
+  const [selectedFirm, setSelectedFirm] = useState(null);
+  const [dossierActionMsg, setDossierActionMsg] = useState(null);
+
+  // --------------------------------------------------------------------------
+  // APP 1: Filtered Records & KPIs
+  // --------------------------------------------------------------------------
+  const filteredPrivateRecords = useMemo(() => {
+    return privateRecords.filter((rec) => {
+      if (vaultFilter === 'synced' && !rec.syncedToPublic) return false;
+      if (vaultFilter === 'private' && rec.syncedToPublic) return false;
+      if (vaultFilter === '2026' && rec.year !== '2026') return false;
+      if (vaultFilter === '2025' && rec.year !== '2025') return false;
+
+      const searchable = [
+        rec.id,
+        rec.buyer,
+        rec.factory,
+        rec.factoryRegion,
+        rec.material,
+        rec.sku,
+        rec.firmName,
+        rec.ocrNotes,
+        ...(rec.tags || [])
+      ].join(' ');
+
+      return matchesBilingualQuery(searchable, vaultQuery);
+    });
+  }, [privateRecords, vaultQuery, vaultFilter]);
+
+  const vaultKPIs = useMemo(() => {
+    const totalSpend = privateRecords.reduce((sum, r) => sum + r.netSpend, 0);
+    const uniqueFactories = new Set(privateRecords.map((r) => r.factory)).size;
+    const syncedCount = privateRecords.filter((r) => r.syncedToPublic).length;
+    return {
+      totalRecords: privateRecords.length,
+      totalSpend,
+      uniqueFactories,
+      syncedCount
+    };
+  }, [privateRecords]);
+
+  // --------------------------------------------------------------------------
+  // APP 1 -> APP 2: Explicitly approved, allowlisted publication
+  // --------------------------------------------------------------------------
+  const handleSyncToPublic = (record) => {
+    if (!record) return;
+
+    // Only these explicitly selected fields may cross the private/public boundary.
+    // Never copy tags, OCR notes, buyer, factory, SKU, prices, spend, or margin.
+    const approvedProfile = {
+      firmName: record.firmName,
+      location: record.firmLocation,
+      industry: record.industry,
+      materials: [record.material],
+      monthlyCapacity: record.capacity,
+      certifications: [...(record.certifications || [])],
+      openInternships: [...(record.internships || [])],
+      approvalDate: record.date,
+      arabicKeywords: ''
+    };
+
+    setPublicFirms((prev) => {
+      const exists = prev.some((firm) => firm.firmName === approvedProfile.firmName);
+      if (exists) {
+        return prev.map((firm) => {
+          if (firm.firmName !== approvedProfile.firmName) return firm;
+          return {
+            ...firm,
+            location: approvedProfile.location,
+            industry: approvedProfile.industry,
+            materials: Array.from(new Set([...firm.materials, ...approvedProfile.materials])),
+            monthlyCapacity: approvedProfile.monthlyCapacity,
+            certifications: Array.from(new Set([...firm.certifications, ...approvedProfile.certifications])),
+            openInternships: Array.from(new Set([...firm.openInternships, ...approvedProfile.openInternships])),
+            approvalDate: approvedProfile.approvalDate,
+            // Clear legacy hidden metadata that may have been copied from private tags.
+            arabicKeywords: ''
+          };
+        });
+      }
+
+      return [{
+        id: `PUB-${Date.now()}`,
+        ...approvedProfile
+      }, ...prev];
+    });
+
+    setPrivateRecords((prev) =>
+      prev.map((item) => item.id === record.id ? { ...item, syncedToPublic: true } : item)
+    );
+    setSelectedRecord((prev) => prev && prev.id === record.id
+      ? { ...prev, syncedToPublic: true }
+      : prev
+    );
+
+    setSyncFeedback({
+      firmName: record.firmName,
+      stripped: ['Buyer identity', 'Factory identity and contact details', 'SKU and OCR notes', 'Unit cost, net spend, and margin', 'Private tags and source-document metadata'],
+      published: [
+        'Company name and location',
+        'Industry',
+        `Material: ${record.material}`,
+        `Capacity: ${record.capacity}`,
+        `Certifications: ${(record.certifications || []).join(', ')}`,
+        `Internships: ${(record.internships || []).join(', ') || 'None listed'}`
+      ]
+    });
+    setPendingPublish(null);
+  };
+
+  // --------------------------------------------------------------------------
+  // APP 2: Filtered Public Firms & CSV Export
+  // --------------------------------------------------------------------------
+  const filteredPublicFirms = useMemo(() => {
+    return publicFirms.filter((firm) => {
+      if (industryFilter !== 'All' && firm.industry !== industryFilter) return false;
+      if (certFilter !== 'All' && !firm.certifications.includes(certFilter)) return false;
+      if (internshipsOnly && firm.openInternships.length === 0) return false;
+
+      const searchable = [
+        firm.firmName,
+        firm.location,
+        firm.industry,
+        firm.arabicKeywords,
+        ...firm.materials,
+        ...firm.certifications,
+        ...firm.openInternships
+      ].join(' ');
+
+      return matchesBilingualQuery(searchable, publicQuery);
+    });
+  }, [publicFirms, publicQuery, industryFilter, certFilter, internshipsOnly]);
+
+  const handleDownloadCsv = () => {
+    const headers = ['Firm Name', 'Location', 'Industry', 'Materials', 'Monthly Capacity', 'Certifications', 'Open Internships', 'Verified Date'];
+    const csvCell = (value) => {
+      // Neutralize spreadsheet formulas and correctly escape embedded quotes.
+      const safe = String(value ?? '').replace(/^[\s\u0000-\u001f]*([=+@-])/, "'$1");
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const rows = filteredPublicFirms.map((f) => [
+      f.firmName, f.location, f.industry, f.materials.join('; '),
+      f.monthlyCapacity, f.certifications.join('; '),
+      f.openInternships.join('; '), f.approvalDate || f.verifiedDate || ''
+    ].map(csvCell));
+    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', 'twinvault_sanitized_supply_chain_index.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // ============================================================================
+  // 4. RENDER
+  // ============================================================================
+  if (activeApp === 'vault' && (!session || authLoading)) {
+    const authDark = isDarkMode;
+    return (
+      <div lang={language} dir={isArabic ? 'rtl' : 'ltr'} className={`min-h-screen flex items-center justify-center px-4 py-10 ${authDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
+        <div className={`w-full max-w-md rounded-3xl border p-7 shadow-2xl ${authDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
+          <div className="flex items-center justify-between mb-8">
+            <div className="flex items-center gap-3">
+              <div className="p-3 rounded-2xl bg-indigo-600 text-white"><Layers className="w-6 h-6" /></div>
+              <div><div className="font-bold text-xl tracking-tight">TwinVault</div><div className={`text-xs ${authDark ? 'text-slate-400' : 'text-slate-500'}`}>{t('Private company workspace', 'مساحة العمل الخاصة بالشركة')}</div></div>
+            </div>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={toggleDarkMode} className={`p-2 rounded-lg ${authDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`} aria-label={t('Toggle theme', 'تغيير المظهر')}>{authDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}</button>
+              <button type="button" onClick={() => setLanguage(isArabic ? 'en' : 'ar')} className={`px-2 py-2 rounded-lg text-xs font-semibold ${authDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>{isArabic ? 'EN' : 'عربي'}</button>
+            </div>
+          </div>
+
+          {authLoading ? (
+            <div className="py-12 flex flex-col items-center gap-3 text-sm"><Loader2 className="w-6 h-6 animate-spin text-indigo-400" /><span className={authDark ? 'text-slate-400' : 'text-slate-500'}>{t('Checking your session...', 'جارٍ التحقق من جلسة الدخول...')}</span></div>
+          ) : !isSupabaseConfigured ? (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-300">{t('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your local environment file, then restart Vite.', 'لم يتم إعداد Supabase. أضف VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY إلى ملف البيئة المحلي ثم أعد تشغيل Vite.')}</div>
+          ) : (
+            <>
+              <div className="mb-6">
+                <h1 className="text-2xl font-bold">{authMode === 'signin' ? t('Welcome back', 'مرحباً بعودتك') : t('Create your account', 'أنشئ حسابك')}</h1>
+                <p className={`text-sm mt-2 ${authDark ? 'text-slate-400' : 'text-slate-500'}`}>{authMode === 'signin' ? t('Sign in to access your company’s private records.', 'سجّل الدخول للوصول إلى سجلات شركتك الخاصة.') : t('Create a TwinVault login. Your company workspace will be set up separately.', 'أنشئ حساب TwinVault. سيتم إعداد مساحة عمل شركتك في خطوة منفصلة.')}</p>
+              </div>
+              <form onSubmit={handleAuthSubmit} className="space-y-4">
+                <div><label htmlFor="tv-auth-email" className={`block text-xs font-semibold mb-2 ${authDark ? 'text-slate-300' : 'text-slate-700'}`}>{t('Email address', 'البريد الإلكتروني')}</label><input id="tv-auth-email" type="email" autoComplete="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm outline-none focus:border-indigo-500 ${authDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`} placeholder="name@company.com" /></div>
+                <div><label htmlFor="tv-auth-password" className={`block text-xs font-semibold mb-2 ${authDark ? 'text-slate-300' : 'text-slate-700'}`}>{t('Password', 'كلمة المرور')}</label><input id="tv-auth-password" type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm outline-none focus:border-indigo-500 ${authDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`} placeholder={t('At least 8 characters', '٨ أحرف على الأقل')} /></div>
+                {authError && <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{authError}</div>}
+                {authNotice && <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">{authNotice}</div>}
+                <button type="submit" disabled={authBusy} className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-3 text-sm font-bold text-white transition-colors">{authBusy && <Loader2 className="w-4 h-4 animate-spin" />}{authMode === 'signin' ? t('Sign in', 'تسجيل الدخول') : t('Create account', 'إنشاء حساب')}</button>
+              </form>
+              <div className={`text-center text-sm mt-6 ${authDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                {authMode === 'signin' ? t('New to TwinVault?', 'ليس لديك حساب؟') : t('Already have an account?', 'لديك حساب بالفعل؟')}
+                <button type="button" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setAuthError(''); setAuthNotice(''); }} className="ms-2 font-semibold text-indigo-400 hover:text-indigo-300">{authMode === 'signin' ? t('Create account', 'إنشاء حساب') : t('Sign in', 'تسجيل الدخول')}</button>
+              </div>
+            </>
+          )}
+          <button type="button" onClick={() => setActiveApp('public')} className={`w-full mt-5 rounded-xl border px-4 py-3 text-sm font-semibold transition-colors ${authDark ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+            {t('Explore the Public Index', 'استكشف الدليل العام')}
+          </button>
+          <div className={`mt-5 pt-5 border-t text-[11px] text-center ${authDark ? 'border-slate-800 text-slate-500' : 'border-slate-200 text-slate-400'}`}>{t('Your private company data is accessible only after authentication.', 'لا يمكن الوصول إلى بيانات شركتك الخاصة إلا بعد تسجيل الدخول.')}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div lang={language} dir={isArabic ? 'rtl' : 'ltr'} className={`min-h-screen transition-colors duration-300 ${activeApp === 'vault' ? (isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900') : 'bg-slate-50 text-slate-900'} ${isDarkMode && activeApp === 'public' ? 'tv-dark-mode' : ''} ${!isDarkMode && activeApp === 'vault' ? 'tv-vault-light' : ''}`}>
+      
+      {/* TOP-LEVEL TWO-APP SWITCHER */}
+      <header className={`sticky top-0 z-40 border-b backdrop-blur-md ${activeApp === 'vault' ? (isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-slate-200') : 'bg-white/90 border-slate-200'}`}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+          
+          {/* Brand Logo */}
+          <div className="flex items-center gap-3">
+            <div className={`p-2 rounded-xl ${activeApp === 'vault' ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'}`}>
+              <Layers className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-lg tracking-tight">TwinVault</span>
+                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${activeApp === 'vault' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}`}>
+                  {t('Dual-App Prototype', 'نموذج بتطبيقين')}
+                </span>
+              </div>
+              <p className={`text-xs ${activeApp === 'vault' ? 'text-slate-400' : 'text-slate-500'}`}>
+                {t('Private Financials Never Leave APP 1', 'البيانات المالية الخاصة لا تغادر التطبيق الأول')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap justify-center">
+          <button
+            type="button"
+            onClick={toggleDarkMode}
+            aria-pressed={isDarkMode}
+            aria-label={isDarkMode ? t('Switch to light mode', 'التبديل إلى الوضع الفاتح') : t('Switch to dark mode', 'التبديل إلى الوضع الداكن')}
+            title={isDarkMode ? t('Switch to light mode', 'التبديل إلى الوضع الفاتح') : t('Switch to dark mode', 'التبديل إلى الوضع الداكن')}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${activeApp === 'vault' && isDarkMode ? 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'} ${isDarkMode && activeApp === 'public' ? 'tv-theme-control-active' : ''}`}
+          >
+            {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            <span>{isDarkMode ? t('Light mode', 'الوضع الفاتح') : t('Dark mode', 'الوضع الداكن')}</span>
+          </button>
+          <div className={`flex items-center p-1 rounded-lg border text-xs font-semibold ${activeApp === 'vault' && isDarkMode ? 'border-slate-700 bg-slate-950' : 'border-slate-200 bg-slate-100'}`} aria-label="Language selector">
+            <button type="button" onClick={() => setLanguage('en')} aria-pressed={!isArabic} className={`px-3 py-1.5 rounded-md transition-colors ${!isArabic ? (activeApp === 'vault' ? 'bg-slate-700 text-white' : 'bg-white text-slate-900 shadow-sm') : 'text-slate-400'}`}>EN</button>
+            <button type="button" onClick={() => setLanguage('ar')} aria-pressed={isArabic} className={`px-3 py-1.5 rounded-md transition-colors ${isArabic ? (activeApp === 'vault' ? 'bg-slate-700 text-white' : 'bg-white text-slate-900 shadow-sm') : 'text-slate-400'}`}>عربي</button>
+          </div>
+          {/* Two-App Switcher Pills */}
+          <div className={`flex items-center p-1 rounded-xl border ${activeApp === 'vault' && isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+            <button
+              onClick={() => setActiveApp('vault')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                activeApp === 'vault'
+                  ? 'bg-indigo-600 text-white shadow-md'
+                  : (isDarkMode ? 'text-slate-600 hover:text-slate-900' : 'text-slate-600 hover:text-slate-900')
+              }`}
+            >
+              <Lock className="w-4 h-4" />
+              <span>{t('APP 1: Internal Vault', 'التطبيق ١: الخزنة الداخلية')}</span>
+            </button>
+            <button
+              onClick={() => setActiveApp('public')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                activeApp === 'public'
+                  ? 'bg-emerald-600 text-white shadow-md'
+                  : (isDarkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-slate-900')
+              }`}
+            >
+              <Globe className="w-4 h-4" />
+              <span>{t('APP 2: Public Index', 'التطبيق ٢: الدليل العام')}</span>
+            </button>
+          </div>
+          {session && activeApp === 'vault' && (
+            <button type="button" onClick={handleSignOut} className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-700 hover:bg-slate-100'}`}>
+              <LogOut className="w-4 h-4" /><span>{t('Sign out', 'تسجيل الخروج')}</span>
+            </button>
+          )}
+          </div>
+        </div>
+      </header>
+
+      {/* ==================================================================== */}
+      {/* APP 1: INTERNAL VAULT (PRIVATE SINGLE-TENANT ENTERPRISE ARCHIVE)     */}
+      {/* ==================================================================== */}
+      {activeApp === 'vault' && (
+  <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    {organizationLoading ? (
+      <section className="min-h-[50vh] flex flex-col items-center justify-center text-center">
+        <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mb-4" />
+        <h2 className="text-xl font-semibold text-white">
+          {t('Loading your workspace...', 'جارٍ تحميل مساحة عملك...')}
+        </h2>
+      </section>
+    ) : organizationLoadError ? (
+      <section className="max-w-xl mx-auto mt-16 rounded-2xl border border-red-500/20 bg-slate-900 p-8 text-center">
+        <ShieldCheck className="w-10 h-10 text-red-400 mx-auto mb-4" />
+        <h2 className="text-xl font-bold text-white mb-2">
+          {t('Could not load your workspace', 'تعذر تحميل مساحة عملك')}
+        </h2>
+        <p className="text-sm text-slate-400 mb-6">
+          {organizationLoadError}
+        </p>
+        <button
+          type="button"
+          onClick={() => setOrganizationReloadKey((key) => key + 1)}
+          className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+        >
+          {t('Try Again', 'حاول مرة أخرى')}
+        </button>
+      </section>
+    ) : organizations.length === 0 ? (
+      <section className="max-w-xl mx-auto mt-16 rounded-2xl border border-slate-700 bg-slate-900 p-8 shadow-xl">
+        <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 flex items-center justify-center mb-5">
+          <Building2 className="w-7 h-7 text-indigo-400" />
+        </div>
+
+        <h1 className="text-2xl font-bold text-white mb-2">
+          {t('Set up your company workspace', 'أنشئ مساحة عمل شركتك')}
+        </h1>
+
+        <p className="text-sm text-slate-400 mb-7">
+          {t(
+            'Create your company workspace to start securely managing its private records.',
+            'أنشئ مساحة عمل شركتك لبدء إدارة سجلاتها الخاصة بأمان.'
+          )}
+        </p>
+
+        <form onSubmit={handleCreateOrganization} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-slate-300 mb-2">
+              {t('Company name', 'اسم الشركة')}
+            </label>
+            <input
+              type="text"
+              value={organizationName}
+              onChange={(event) => {
+                setOrganizationName(event.target.value);
+                setOrganizationError('');
+              }}
+              placeholder={t('Enter your company name', 'أدخل اسم شركتك')}
+              minLength={2}
+              maxLength={160}
+              required
+              className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+
+          {organizationError && (
+            <p className="text-sm text-red-400">{organizationError}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={organizationBusy || organizationName.trim().length < 2}
+            className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed px-5 py-3 text-white font-semibold transition-colors"
+          >
+            {organizationBusy ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                {t('Creating workspace...', 'جارٍ إنشاء مساحة العمل...')}
+              </>
+            ) : (
+              <>
+                <Building2 className="w-4 h-4" />
+                {t('Create Company Workspace', 'إنشاء مساحة عمل الشركة')}
+              </>
+            )}
+          </button>
+        </form>
+      </section>
+    ) : (
+      <>
+        {/* Top Action Bar */}
+          
+      
+           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <p className="text-sm text-indigo-400 font-semibold mb-1">
+                {organizations.find(
+                  (membership) =>
+                    membership.organizations?.id === selectedOrganizationId
+                )?.organizations?.name || ''}
+              </p>
+
+              <h1 className="text-2xl font-bold text-white flex items-center gap-2">
+                <ShieldCheck className="w-6 h-6 text-indigo-400" />
+                {t('Single-Tenant Private Archive', 'أرشيف خاص بالشركة')}
+              </h1>
+              <p className="text-sm text-slate-400 mt-0.5">
+                {t('Your company records will appear here once database access is connected.', 'ستظهر سجلات شركتك هنا بعد ربط قاعدة البيانات.')}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled
+              title={t('Real invoice storage will be enabled in the next integration step.', 'سيتم تفعيل تخزين الفواتير الفعلي في خطوة الربط التالية.')}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600/40 text-white/70 font-semibold text-sm shadow-lg shadow-indigo-950/20 cursor-not-allowed"
+            >
+              <Upload className="w-4 h-4" />
+              <span>{t('Invoice storage coming next', 'سيتم تفعيل تخزين الفواتير لاحقاً')}</span>
+            </button>
+          </div>
+
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+                <span>{t('DIGITIZED RECORDS', 'السجلات الرقمية')}</span>
+                <FileText className="w-4 h-4 text-indigo-400" />
+              </div>
+              <div className="text-2xl font-bold text-white mt-2">{vaultKPIs.totalRecords}</div>
+              <div className="text-xs text-slate-500 mt-1">{t('Database connection pending', 'بانتظار ربط قاعدة البيانات')}</div>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+                <span>{t('NET SPEND PROTECTED', 'إجمالي الإنفاق المحمي')}</span>
+                <DollarSign className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div className="text-2xl font-bold text-white mt-2">${vaultKPIs.totalSpend.toLocaleString()}</div>
+              <div className="text-xs text-emerald-400/80 mt-1">{t('Isolated from public app', 'معزول عن التطبيق العام')}</div>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+                <span>{t('ACTIVE FACTORIES', 'المصانع النشطة')}</span>
+                <Factory className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="text-2xl font-bold text-white mt-2">{vaultKPIs.uniqueFactories}</div>
+              <div className="text-xs text-slate-500 mt-1">{t('Confidential supplier list', 'قائمة موردين سرية')}</div>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+                <span>{t('SYNCED TO PUBLIC', 'المنشور للعامة')}</span>
+                <Globe className="w-4 h-4 text-sky-400" />
+              </div>
+              <div className="text-2xl font-bold text-white mt-2">{vaultKPIs.syncedCount}</div>
+              <div className="text-xs text-slate-500 mt-1">{t('Redacted capabilities only', 'القدرات المسموح بنشرها فقط')}</div>
+            </div>
+          </div>
+
+          {/* Search & Quick Filter Chips */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="relative">
+              <Search className="w-5 h-5 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                dir="auto"
+                spellCheck="false"
+                aria-label={t('Search private records', 'ابحث في السجلات الخاصة')}
+                value={vaultQuery}
+                onChange={(e) => setVaultQuery(e.target.value)}
+                placeholder={t('Search by buyer, factory, material, SKU, or Arabic/English keyword (e.g., قطن, Nordstrom, المحلة)...', 'ابحث باسم المشتري أو المصنع أو الخامة أو رمز المنتج بالعربية أو الإنجليزية (مثال: قطن، Nordstrom، المحلة)...')}
+                className="w-full ps-11 pe-10 py-3 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+              {vaultQuery && (
+                <button
+                  onClick={() => setVaultQuery('')}
+                  className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-400 flex items-center gap-1 me-1">
+                <Filter className="w-3.5 h-3.5" /> {t('Quick Filters:', 'فلاتر سريعة:')}
+              </span>
+              {[
+                { key: 'all', label: t('All Records', 'كل السجلات') },
+                { key: 'synced', label: t('Synced to Public', 'تم نشرها للعامة') },
+                { key: 'private', label: t('Private Only', 'خاصة فقط') },
+                { key: '2026', label: '2026' },
+                { key: '2025', label: '2025' }
+              ].map((chip) => (
+                <button
+                  key={chip.key}
+                  onClick={() => setVaultFilter(chip.key)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    vaultFilter === chip.key
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Records Table */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-start border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 bg-slate-950/50">
+                    <th className="py-3.5 px-4">{t('Record ID', 'رقم السجل')}</th>
+                    <th className="py-3.5 px-4">{t('Date', 'التاريخ')}</th>
+                    <th className="py-3.5 px-4">{t('Retail Buyer', 'المشتري')}</th>
+                    <th className="py-3.5 px-4">{t('Factory (Private)', 'المصنع (خاص)')}</th>
+                    <th className="py-3.5 px-4">{t('Material & SKU', 'الخامة ورمز المنتج')}</th>
+                    <th className="py-3.5 px-4">{t('Net Spend', 'صافي الإنفاق')}</th>
+                    <th className="py-3.5 px-4">{t('Public Status', 'حالة النشر')}</th>
+                    <th className="py-3.5 px-4 text-end">{t('Action', 'إجراء')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80 text-sm">
+                  {filteredPrivateRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                        No matching records found. Try searching "قطن", "Cotton", "Nordstrom", or clear filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPrivateRecords.map((rec) => (
+                      <tr
+                        key={rec.id}
+                        onClick={() => {
+                          setSelectedRecord(rec);
+                          setSyncFeedback(null);
+                        }}
+                        className="hover:bg-slate-800/50 transition-colors cursor-pointer"
+                      >
+                        <td className="py-3.5 px-4 font-mono text-xs text-indigo-300 font-semibold">{rec.id}</td>
+                        <td className="py-3.5 px-4 text-slate-300 text-xs">{rec.date}</td>
+                        <td className="py-3.5 px-4 font-medium text-white">{rec.buyer}</td>
+                        <td className="py-3.5 px-4 text-slate-300">
+                          <div>{rec.factory}</div>
+                          <div className="text-[11px] text-slate-500">{rec.factoryRegion}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="text-slate-200">{rec.material}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{rec.sku}</div>
+                        </td>
+                        <td className="py-3.5 px-4 font-semibold text-emerald-400">
+                          ${rec.netSpend.toLocaleString()}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {rec.syncedToPublic ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Synced
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700">
+                              <Lock className="w-3 h-3" /> Private Only
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-end">
+                          <button className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 text-xs font-medium text-slate-200 transition-colors">
+                            <Eye className="w-3.5 h-3.5" /> Inspect Scan
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+              </>
+          )}
+     </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* APP 2: PUBLIC INDEX (OPEN B2B & RESEARCH DIRECTORY)                  */}
+      {/* ==================================================================== */}
+      {activeApp === 'public' && (
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          
+          {/* Hero / Header */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+                <Globe className="w-6 h-6 text-emerald-600" />
+                Public Supply Chain & Research Index
+              </h1>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Verified OEM capabilities, ESG certifications, and student internships. All financials & factory identities are redacted.
+              </p>
+            </div>
+            <button
+              onClick={handleDownloadCsv}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{t('Download Sanitized Research Dataset (CSV)', 'تحميل بيانات البحث المنقحة (CSV)')}</span>
+            </button>
+          </div>
+
+          {/* Search & Filters */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-4">
+            <div className="relative">
+              <Search className="w-5 h-5 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                dir="auto"
+                spellCheck="false"
+                aria-label={t('Search public suppliers', 'ابحث عن الموردين')}
+                value={publicQuery}
+                onChange={(e) => setPublicQuery(e.target.value)}
+                placeholder={t('Search verified suppliers by material, certification, location, or Arabic/English (e.g., قطن, GOTS, Packaging)...', 'ابحث عن الموردين حسب الخامة أو الشهادة أو الموقع بالعربية أو الإنجليزية (مثال: قطن، GOTS، تغليف)...')}
+                className="w-full ps-11 pe-10 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
+              />
+              {publicQuery && (
+                <button
+                  onClick={() => setPublicQuery('')}
+                  className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Industry Filter */}
+              <select
+                value={industryFilter}
+                onChange={(e) => setIndustryFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="All">{t('All Industries', 'كل الصناعات')}</option>
+                <option value="Textiles & Apparel">{t('Textiles & Apparel', 'المنسوجات والملابس')}</option>
+                <option value="Home & Living">{t('Home & Living', 'المنزل والمعيشة')}</option>
+                <option value="Sustainable Packaging">{t('Sustainable Packaging', 'التغليف المستدام')}</option>
+              </select>
+
+              {/* ESG Certification Filter */}
+              <select
+                value={certFilter}
+                onChange={(e) => setCertFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="All">{t('All ESG Certifications', 'كل شهادات الاستدامة')}</option>
+                <option value="GOTS">{t('GOTS Organic', 'قطن عضوي - GOTS')}</option>
+                <option value="OEKO-TEX">OEKO-TEX</option>
+                <option value="ISO 9001">ISO 9001</option>
+                <option value="FSC">{t('FSC Certified', 'معتمد من FSC')}</option>
+              </select>
+
+              {/* Open Internships Toggle */}
+              <button
+                onClick={() => setInternshipsOnly(!internshipsOnly)}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  internshipsOnly
+                    ? 'bg-emerald-50 border-emerald-500 text-emerald-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <GraduationCap className="w-4 h-4" />
+                <span>{t('Open Internships Only', 'فرص التدريب المتاحة فقط')}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Public Firm Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredPublicFirms.length === 0 ? (
+              <div className="col-span-full py-12 text-center bg-white border border-slate-200 rounded-2xl text-slate-500">
+                {t('No verified public profiles match your filters.', 'لا توجد ملفات موردين موثقة تطابق عوامل التصفية.')}
+              </div>
+            ) : (
+              filteredPublicFirms.map((firm) => (
+                <div
+                  key={firm.id}
+                  onClick={() => {
+                    setSelectedFirm(firm);
+                    setDossierActionMsg(null);
+                  }}
+                  className="bg-white border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-slate-900 text-lg">{firm.firmName}</h3>
+                        <p className="text-xs text-slate-500">{firm.location} • {firm.industry}</p>
+                      </div>
+                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                        <ShieldCheck className="w-3 h-3" /> {t('Private Data Redacted', 'تم حجب البيانات الخاصة')}
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                        {t('Verified Material Capabilities', 'قدرات الخامات الموثقة')}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {firm.materials.map((mat, idx) => (
+                          <span key={idx} className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium">
+                            {mat}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
+                      <span className="text-slate-500">{t('Monthly Capacity:', 'الطاقة الإنتاجية الشهرية:')}</span>
+                      <span className="font-semibold text-slate-800">{firm.monthlyCapacity}</span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {firm.certifications.map((cert) => (
+                        <span key={cert} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-medium">
+                          <Award className="w-3 h-3" /> {cert}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+                    {firm.openInternships.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
+                        <Briefcase className="w-3.5 h-3.5" /> {firm.openInternships.length} Open Internship(s)
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">{t('No open internships', 'لا توجد فرص تدريب حالياً')}</span>
+                    )}
+                    <span className="text-xs font-semibold text-emerald-700 hover:underline">
+                      {t('View Public Dossier →', 'عرض الملف العام ←')}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* MODAL 1: INSPECT SCAN (SPLIT-SCREEN DATABASE VS PAPER SCAN)          */}
+      {/* ==================================================================== */}
+      {selectedRecord && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+            
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 sticky top-0 bg-slate-900 z-10">
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-sm font-bold text-indigo-400">{selectedRecord.id}</span>
+                <span className="text-slate-500">•</span>
+                <span className="text-sm font-semibold text-white">{selectedRecord.buyer}</span>
+              </div>
+              <button
+                onClick={() => setSelectedRecord(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Split-Screen Content */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
+              
+              {/* LEFT: Structured Database Record */}
+              <div className="space-y-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
+                  <Layers className="w-4 h-4" /> Structured Database Record (Private)
+                </h3>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 text-sm">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="text-xs text-slate-500">{t('Retail Buyer', 'المشتري')}</div>
+                      <div className="font-semibold text-white">{selectedRecord.buyer}</div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500">{t('Factory (Confidential)', 'المصنع (سري)')}</div>
+                      <div className="font-semibold text-amber-300">{selectedRecord.factory}</div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500">{t('Unit Cost', 'تكلفة الوحدة')}</div>
+                      <div className="font-mono text-slate-200">{selectedRecord.unitCost}</div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500">{t('Net Spend & Margin', 'صافي الإنفاق وهامش الربح')}</div>
+                      <div className="font-semibold text-emerald-400">
+                        ${selectedRecord.netSpend.toLocaleString()} ({selectedRecord.margin})
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pt-2 border-t border-slate-800">
+                    <div className="text-xs text-slate-500">{t('Material & SKU', 'الخامة ورمز المنتج')}</div>
+                    <div className="text-slate-200 font-medium">{selectedRecord.material}</div>
+                    <div className="text-xs font-mono text-slate-400 mt-0.5">{selectedRecord.sku} • Capacity: {selectedRecord.capacity}</div>
+                  </div>
+                  <div className="pt-2 border-t border-slate-800">
+                    <div className="text-xs text-slate-500 mb-1.5">{t('Bilingual Search Tags', 'وسوم البحث باللغتين')}</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(selectedRecord.tags || []).map((tag, i) => (
+                        <span key={i} className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-xs">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sync Redacted Capabilities Action */}
+                <div className="pt-2">
+                  <button
+                    onClick={() => { setPendingPublish(selectedRecord); setSyncFeedback(null); }}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-colors cursor-pointer"
+                  >
+                    <ArrowRightLeft className="w-4 h-4" />
+                    <span>{t('Sync Redacted Capabilities to ', 'نشر القدرات بعد حجب البيانات إلى ')}{t('Public Index', 'الدليل العام')}</span>
+                  </button>
+                </div>
+
+                {/* Redaction Breakdown Feedback */}
+                {syncFeedback && (
+                  <div className="bg-slate-950 border border-emerald-500/40 rounded-xl p-4 space-y-3 text-xs">
+                    <div className="font-semibold text-emerald-400 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" />
+                      Safely Synced "{syncFeedback.firmName}" to APP 2!
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="bg-red-950/30 border border-red-900/50 rounded-lg p-2.5">
+                        <div className="font-bold text-red-400 mb-1">STRIPPED (Kept Private):</div>
+                        <ul className="space-y-0.5 text-red-200/80">
+                          {syncFeedback.stripped.map((item, idx) => (
+                            <li key={idx}>• {item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="bg-emerald-950/30 border border-emerald-900/50 rounded-lg p-2.5">
+                        <div className="font-bold text-emerald-400 mb-1">PUBLISHED (To APP 2):</div>
+                        <ul className="space-y-0.5 text-emerald-200/80">
+                          {syncFeedback.published.map((item, idx) => (
+                            <li key={idx}>• {item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* RIGHT: Original Paper Scan Mockup */}
+              <div className="space-y-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+                  <FileText className="w-4 h-4" /> Original Physical Paper Scan (OCR Source)
+                </h3>
+                <div className="bg-amber-50 text-slate-900 rounded-xl p-6 border-2 border-amber-200/80 shadow-inner font-serif relative overflow-hidden">
+                  {/* Archival Stamp */}
+                  <div className="absolute top-4 right-4 border-2 border-red-700/70 text-red-700/80 px-2.5 py-1 rounded text-[10px] font-sans font-bold uppercase tracking-widest rotate-6">
+                    CUSTOMS CLEARED • ARCHIVED
+                  </div>
+
+                  <div className="border-b-2 border-slate-300 pb-3 mb-4">
+                    <div className="text-xs font-sans uppercase tracking-widest text-slate-500">{t('Commercial Invoice & Spec Sheet', 'فاتورة تجارية وورقة مواصفات')}</div>
+                    <div className="text-xl font-bold mt-1">{selectedRecord.firmName}</div>
+                    <div className="text-xs font-sans text-slate-600">{selectedRecord.firmLocation}</div>
+                  </div>
+
+                  <div className="space-y-2 text-xs font-sans">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Invoice Ref:</span>
+                      <span className="font-mono font-bold">{selectedRecord.id}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Date:</span>
+                      <span>{selectedRecord.date}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">{t('Supplier Factory:', 'مصنع المورد:')}</span>
+                      <span className="bg-yellow-200/70 px-1 font-semibold">{selectedRecord.factory}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Material:</span>
+                      <span className="bg-yellow-200/70 px-1 font-semibold">{selectedRecord.material}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">{t('Total Net Amount:', 'إجمالي المبلغ الصافي:')}</span>
+                      <span className="font-bold">${selectedRecord.netSpend.toLocaleString()}</span>
+                    </div>
+                  </div>
+
+                  {/* Handwritten / OCR Extracted Note */}
+                  <div className="mt-5 pt-3 border-t border-dashed border-slate-400">
+                    <div className="text-[11px] font-sans font-bold text-slate-500 uppercase mb-1">
+                      Handwritten & OCR Extracted Notes:
+                    </div>
+                    <p className="text-sm italic text-blue-900 bg-blue-100/50 p-2.5 rounded border border-blue-200">
+                      "{selectedRecord.ocrNotes}"
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* MODAL 2: PUBLICATION APPROVAL PREVIEW                                */}
+      {/* ==================================================================== */}
+      {pendingPublish && (
+        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="publish-review-title" className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 id="publish-review-title" className="text-xl font-bold text-white">Review public information</h3>
+                <p className="text-sm text-slate-400 mt-1">Nothing is published until you approve this preview.</p>
+              </div>
+              <button type="button" onClick={() => setPendingPublish(null)} aria-label="Close publication review" className="p-2 rounded-lg text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+            </div>
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">Will be published</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <div><div className="text-slate-400 text-xs">Company</div><div className="text-white font-semibold">{pendingPublish.firmName}</div></div>
+                <div><div className="text-slate-400 text-xs">Location</div><div className="text-white">{pendingPublish.firmLocation}</div></div>
+                <div><div className="text-slate-400 text-xs">Industry</div><div className="text-white">{pendingPublish.industry}</div></div>
+                <div><div className="text-slate-400 text-xs">Capacity</div><div className="text-white">{pendingPublish.capacity}</div></div>
+                <div className="sm:col-span-2"><div className="text-slate-400 text-xs">Material</div><div className="text-white">{pendingPublish.material}</div></div>
+                <div className="sm:col-span-2"><div className="text-slate-400 text-xs">Certifications</div><div className="text-white">{(pendingPublish.certifications || []).join(', ') || 'None'}</div></div>
+                <div className="sm:col-span-2"><div className="text-slate-400 text-xs">Internships</div><div className="text-white">{(pendingPublish.internships || []).join(', ') || 'None'}</div></div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-4 space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-rose-300">Will remain private</div>
+              <p className="text-sm text-slate-200">Buyer names, factory names and contacts, SKU, invoice notes, tags, unit costs, net spend, and margins.</p>
+            </div>
+            <p className="text-xs text-amber-200">Prototype notice: this review is a safer demo workflow, not a security boundary. Do not enter real confidential data until authentication and server-side isolation are implemented.</p>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
+              <button type="button" onClick={() => setPendingPublish(null)} className="px-4 py-2.5 rounded-xl border border-slate-600 text-slate-200 hover:bg-slate-800">Cancel</button>
+              <button type="button" onClick={() => handleSyncToPublic(pendingPublish)} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Approve and publish</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* MODAL 3: PUBLIC DOSSIER (APP 2)                                      */}
+      {/* ==================================================================== */}
+      {selectedFirm && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+              <div>
+                <h3 className="font-bold text-lg text-slate-900">{selectedFirm.firmName}</h3>
+                <p className="text-xs text-slate-500">{selectedFirm.location} • {selectedFirm.industry}</p>
+              </div>
+              <button
+                onClick={() => setSelectedFirm(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 text-sm">
+              <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>{t('Public profile: Private factory identities, pricing, and buyer contracts are not displayed.', 'ملف عام: لا تظهر هويات المصانع الخاصة أو الأسعار أو عقود المشترين.')}</span>
+              </div>
+
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">{t('Material Capabilities', 'قدرات الخامات')}</div>
+                <div className="flex flex-wrap gap-2">
+                  {selectedFirm.materials.map((m, i) => (
+                    <span key={i} className="px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-medium text-xs">
+                      {m}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">{t('Monthly Capacity', 'الطاقة الإنتاجية الشهرية')}</div>
+                  <div className="font-semibold text-slate-900">{selectedFirm.monthlyCapacity}</div>
+                </div>
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">{t('Certifications', 'الشهادات')}</div>
+                  <div className="font-semibold text-slate-900">{selectedFirm.certifications.join(', ')}</div>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">{t('Open Student Internships', 'فرص تدريب الطلاب')}</div>
+                {selectedFirm.openInternships.length > 0 ? (
+                  <ul className="space-y-1 text-slate-700">
+                    {selectedFirm.openInternships.map((role, idx) => (
+                      <li key={idx} className="flex items-center gap-2">
+                        <GraduationCap className="w-4 h-4 text-emerald-600" /> {role}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-slate-400 text-xs">{t('No active internship openings at this time.', 'لا توجد فرص تدريب متاحة حالياً.')}</p>
+                )}
+              </div>
+
+              {/* Interactive Action Buttons */}
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <button
+                  onClick={() => setDossierActionMsg(`Quote request sent to ${selectedFirm.firmName} via TwinVault Brokerage.`)}
+                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{t('Request Quote', 'طلب عرض سعر')}</span>
+                </button>
+                {selectedFirm.openInternships.length > 0 && (
+                  <button
+                    onClick={() => setDossierActionMsg(`Internship application submitted to ${selectedFirm.firmName} HR.`)}
+                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition-colors cursor-pointer"
+                  >
+                    <GraduationCap className="w-4 h-4" />
+                    <span>{t('Apply for Internship', 'التقديم للتدريب')}</span>
+                  </button>
+                )}
+              </div>
+
+              {dossierActionMsg && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{dossierActionMsg}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

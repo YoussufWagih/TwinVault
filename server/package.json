@@ -1,0 +1,22 @@
+{
+  "name": "twinvault-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.js",
+    "start": "node src/index.js",
+    "check": "node --check src/index.js && node --check src/supabase.js && node --check src/middleware/auth.js && node --check src/routes/organizations.js && node --check src/routes/invoices.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.89.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.2.1",
+    "helmet": "^8.1.0",
+    "zod": "^4.1.13"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.6"
+  }
+}

@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.*
+.vercel
+
+!.env.example
+!server/.env.example
+
+supabase/.temp/
+*.backup
