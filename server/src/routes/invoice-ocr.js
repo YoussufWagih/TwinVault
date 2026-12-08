@@ -29,7 +29,7 @@ function normalizeInvoiceDate(field) {
     const value = candidate.trim();
 
     // Keep ISO dates as-is; HTML date inputs and the API both expect YYYY-MM-DD.
-    const isoMatch = value.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+    const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
     if (isoMatch) {
       const [, year, month, day] = isoMatch;
       const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
