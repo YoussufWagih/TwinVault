@@ -21,13 +21,19 @@ const createInvoiceSchema = z.object({
   industry: z.string().max(160).optional().nullable(),
   privateTags: z.array(z.string().max(100)).max(100).optional(),
   ocrNotes: z.string().max(10000).optional().nullable(),
+  lineItems: z.array(z.object({
+    description: z.string().max(500).nullable().optional(),
+    quantity: z.number().finite().nullable().optional(),
+    unitPrice: z.number().finite().nonnegative().nullable().optional(),
+    amount: z.number().finite().nonnegative().nullable().optional(),
+  })).max(100).optional(),
 });
 
 const invoiceColumns = [
   'id', 'organization_id', 'invoice_number', 'invoice_date', 'buyer_name',
   'supplier_name', 'factory_name', 'factory_region', 'material', 'sku',
   'unit_cost', 'net_spend', 'margin_percent', 'capacity', 'certifications',
-  'internships', 'industry', 'private_tags', 'ocr_notes', 'created_by',
+  'internships', 'industry', 'private_tags', 'ocr_notes', 'line_items', 'created_by',
   'created_at', 'updated_at',
 ].join(',');
 
@@ -87,6 +93,7 @@ router.post('/', async (req, res, next) => {
     industry: input.industry ?? null,
     private_tags: input.privateTags ?? [],
     ocr_notes: input.ocrNotes ?? null,
+    line_items: input.lineItems ?? [],
     created_by: req.user.id,
   };
 
