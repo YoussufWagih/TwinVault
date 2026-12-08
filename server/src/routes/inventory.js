@@ -174,7 +174,13 @@ router.post('/transactions', async (req, res, next) => {
         lineTotal: line.lineTotal ?? null, notes: line.notes ?? null,
       })),
     });
-    if (error) throw error;
+    if (error) {
+      if (error.code === '42501') return res.status(403).json({ error: 'You do not have permission to create transactions in this workspace.' });
+      if (['22023', '23503', '23514', '22P02'].includes(error.code)) {
+        return res.status(400).json({ error: error.message || 'The transaction data is invalid.' });
+      }
+      throw error;
+    }
     return res.status(201).json({ transactionId: data, status: 'draft' });
   } catch (error) { return next(error); }
 });
