@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest } from './lib/api';
-import { Boxes, PackagePlus, Users, Warehouse, ArrowLeftRight, RefreshCw, Plus, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Boxes, PackagePlus, Users, Warehouse, ArrowLeftRight, RefreshCw, Plus, CheckCircle2, AlertTriangle, History } from 'lucide-react';
 
 const panel = 'rounded-2xl border border-slate-800 bg-slate-900 p-4';
 const field = 'w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500';
@@ -14,6 +14,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
   const [locations, setLocations] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [balances, setBalances] = useState([]);
+  const [movements, setMovements] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -33,15 +34,16 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
     setLoading(true); setError('');
     try {
       const q = `?organizationId=${encodeURIComponent(organizationId)}`;
-      const [i, p, l, tx, stock] = await Promise.all([
+      const [i, p, l, tx, stock, movementHistory] = await Promise.all([
         apiRequest('/api/v1/inventory/items' + q, { accessToken }),
         apiRequest('/api/v1/inventory/partners' + q, { accessToken }),
         apiRequest('/api/v1/inventory/locations' + q, { accessToken }),
         apiRequest('/api/v1/inventory/transactions' + q, { accessToken }),
         apiRequest('/api/v1/inventory/stock' + q, { accessToken }),
+        apiRequest('/api/v1/inventory/movements' + q, { accessToken }),
       ]);
       setItems(i.items || []); setPartners(p.partners || []); setLocations(l.locations || []);
-      setTransactions(tx.transactions || []); setBalances(stock.balances || []);
+      setTransactions(tx.transactions || []); setBalances(stock.balances || []); setMovements(movementHistory.movements || []);
     } catch (e) { setError(e.message || 'Could not load inventory.'); }
     finally { setLoading(false); }
   }, [accessToken, organizationId]);
@@ -119,6 +121,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
   const tabs = [
     ['overview', Boxes, t('Overview', 'نظرة عامة')],
     ['transactions', ArrowLeftRight, t('Transactions', 'المعاملات')],
+    ['movements', History, t('Stock history', 'سجل حركة المخزون')],
     ['items', PackagePlus, t('Items', 'الأصناف')],
     ['locations', Warehouse, t('Warehouses', 'المخازن')],
     ['partners', Users, t('Partners', 'جهات التعامل')],
@@ -194,6 +197,11 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
           {(!items.length || !locations.length) && <p className="text-xs text-amber-300">{t('Add at least one item and one storage location before recording transactions.', 'أضف صنفاً واحداً وموقع تخزين واحداً على الأقل قبل تسجيل المعاملات.')}</p>}
         </form>
         <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Recent transactions', 'أحدث المعاملات')}</h3>{transactions.length ? <div className="space-y-2">{transactions.map(tx=><div key={tx.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 p-3 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{transactionLabel(tx.transaction_type)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${tx.status==='posted'?'bg-emerald-500/10 text-emerald-300':'bg-amber-500/10 text-amber-300'}`}>{tx.status}</span></div><p className="mt-1 text-xs text-slate-500">{tx.reference_number || tx.id.slice(0,8)} · {tx.transaction_date} · {tx.business_transaction_lines?.length || 0} {t('line(s)','بند')}</p><p className="mt-1 text-xs text-slate-400">{tx.business_transaction_lines?.map(line=>`${itemById[line.item_id]?.name || 'Item'} × ${line.quantity}`).join(', ')}</p></div>{tx.status==='draft' && <button disabled={busy} onClick={()=>postTransaction(tx.id)} className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Post & update stock','ترحيل وتحديث المخزون')}</button>}</div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No transactions recorded yet.', 'لم يتم تسجيل معاملات بعد.')}</p>}</div>
+      </div>}
+
+      {!loading && tab === 'movements' && <div className={panel}>
+        <div className="mb-3 flex items-center justify-between gap-2"><div><h3 className="font-semibold text-white">{t('Stock movement ledger', 'سجل حركات المخزون')}</h3><p className="mt-1 text-xs text-slate-500">{t('Latest 250 movements. Posted entries are retained for auditability.', 'أحدث 250 حركة. يتم الاحتفاظ بالحركات المرحلة لأغراض المراجعة.')}</p></div><span className="text-xs text-slate-400">{movements.length} {t('records','سجل')}</span></div>
+        {movements.length ? <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="text-xs text-slate-500"><tr><th className="py-2">{t('Date','التاريخ')}</th><th>{t('Item','الصنف')}</th><th>{t('Location','الموقع')}</th><th>{t('Reason','السبب')}</th><th className="text-right">{t('Quantity change','تغير الكمية')}</th><th className="text-right">{t('Unit cost','تكلفة الوحدة')}</th></tr></thead><tbody>{movements.map(movement=><tr key={movement.id} className="border-t border-slate-800 text-slate-300"><td className="py-3 whitespace-nowrap">{new Date(movement.created_at).toLocaleString(isArabic ? 'ar-EG' : 'en-US')}</td><td className="font-medium text-white">{itemById[movement.item_id]?.name || t('Unknown item','صنف غير معروف')}</td><td>{locationById[movement.location_id]?.name || '—'}</td><td>{({purchase_received:t('Purchase received','استلام مشتريات'),sale_dispatched:t('Sale dispatched','صرف مبيعات'),transfer_in:t('Transfer in','تحويل وارد'),transfer_out:t('Transfer out','تحويل صادر'),production_consumed:t('Production consumed','استهلاك إنتاج'),production_output:t('Production output','ناتج إنتاج'),adjustment:t('Adjustment','تسوية'),customer_return:t('Customer return','مرتجع عميل'),supplier_return:t('Supplier return','مرتجع مورد')}[movement.movement_reason] || movement.movement_reason)}</td><td className={`text-right font-semibold tabular-nums ${Number(movement.quantity_delta)>0?'text-emerald-300':'text-rose-300'}`}>{Number(movement.quantity_delta)>0?'+':''}{Number(movement.quantity_delta).toLocaleString()}</td><td className="text-right tabular-nums">{movement.unit_cost == null ? '—' : Number(movement.unit_cost).toLocaleString()}</td></tr>)}</tbody></table></div> : <p className="py-8 text-center text-sm text-slate-500">{t('No stock movements yet. Post a purchase, sale or transfer to create the first ledger entries.', 'لا توجد حركات مخزون بعد. رحّل عملية شراء أو بيع أو تحويل لإنشاء أول قيود المخزون.')}</p>}
       </div>}
     </section>
   );
