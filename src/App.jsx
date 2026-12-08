@@ -1438,7 +1438,7 @@ setOrganizationError('');
                           <input
                             type="text"
                             dir="auto"
-                            value={item.description}
+                            value={item.description ?? ''}
                             onChange={(event) => setInvoiceForm((current) => {
                               const lineItems = current.lineItems.map((line, lineIndex) => lineIndex === index
                                 ? { ...line, description: event.target.value, descriptionConfidence: null }
@@ -1463,7 +1463,7 @@ setOrganizationError('');
                               type="number"
                               min="0"
                               step="any"
-                              value={item[key]}
+                              value={item[key] ?? ''}
                               onChange={(event) => setInvoiceForm((current) => {
                                 const lineItems = current.lineItems.map((line, lineIndex) => {
                                   if (lineIndex !== index) return line;
