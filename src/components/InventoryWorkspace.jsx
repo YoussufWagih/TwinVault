@@ -16,6 +16,8 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
   const [balances, setBalances] = useState([]);
   const [movements, setMovements] = useState([]);
   const [productionOrders, setProductionOrders] = useState([]);
+  const [billsOfMaterials, setBillsOfMaterials] = useState([]);
+  const [bomForm, setBomForm] = useState({ finishedItemId: '', lines: [{ componentItemId: '', quantityPerUnit: '1' }] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,7 +43,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
     setLoading(true); setError('');
     try {
       const q = `?organizationId=${encodeURIComponent(organizationId)}`;
-      const [i, p, l, tx, stock, movementHistory, production] = await Promise.all([
+      const [i, p, l, tx, stock, movementHistory, production, bom] = await Promise.all([
         apiRequest('/api/v1/inventory/items' + q, { accessToken }),
         apiRequest('/api/v1/inventory/partners' + q, { accessToken }),
         apiRequest('/api/v1/inventory/locations' + q, { accessToken }),
@@ -49,10 +51,11 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
         apiRequest('/api/v1/inventory/stock' + q, { accessToken }),
         apiRequest('/api/v1/inventory/movements' + q, { accessToken }),
         apiRequest('/api/v1/inventory/production-orders' + q, { accessToken }),
+        apiRequest('/api/v1/inventory/bills-of-materials' + q, { accessToken }),
       ]);
       setItems(i.items || []); setPartners(p.partners || []); setLocations(l.locations || []);
       setTransactions(tx.transactions || []); setBalances(stock.balances || []); setMovements(movementHistory.movements || []);
-      setProductionOrders(production.productionOrders || []);
+      setProductionOrders(production.productionOrders || []); setBillsOfMaterials(bom.billsOfMaterials || []);
     } catch (e) { setError(e.message || 'Could not load inventory.'); }
     finally { setLoading(false); }
   }, [accessToken, organizationId]);
@@ -132,6 +135,25 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
     finally { setBusy(false); }
   };
 
+  const applyBillOfMaterials = (finishedItemId, plannedQuantity) => {
+    const lines = billsOfMaterials.filter(line => line.finished_item_id === finishedItemId);
+    if (lines.length) setProductionMaterials(lines.map(line => ({
+      itemId: line.component_item_id,
+      quantityConsumed: String(Number(line.quantity_per_unit) * Number(plannedQuantity || 1)),
+      unitCost: '',
+    })));
+    else setProductionMaterials([{ itemId: '', quantityConsumed: '1', unitCost: '' }]);
+  };
+
+  const saveBillOfMaterials = async (e) => {
+    e.preventDefault();
+    const saved = await submit('/api/v1/inventory/bills-of-materials', {
+      organizationId, finishedItemId: bomForm.finishedItemId,
+      lines: bomForm.lines.map(line => ({ componentItemId: line.componentItemId, quantityPerUnit: Number(line.quantityPerUnit) })),
+    }, t('Bill of materials saved.', 'تم حفظ قائمة المواد.'));
+    if (saved) setBomForm({ finishedItemId: '', lines: [{ componentItemId: '', quantityPerUnit: '1' }] });
+  };
+
   const addProductionOrder = async (e) => {
     e.preventDefault();
     const body = {
@@ -168,6 +190,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
   const tabs = [
     ['overview', Boxes, t('Overview', 'نظرة عامة')],
     ['transactions', ArrowLeftRight, t('Transactions', 'المعاملات')],
+    ['bom', PackagePlus, t('Bills of materials', 'قوائم المواد')],
     ['production', Factory, t('Production', 'الإنتاج')],
     ['movements', History, t('Stock history', 'سجل حركة المخزون')],
     ['items', PackagePlus, t('Items', 'الأصناف')],
@@ -247,6 +270,18 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
         <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Recent transactions', 'أحدث المعاملات')}</h3>{transactions.length ? <div className="space-y-2">{transactions.map(tx=><div key={tx.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 p-3 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{transactionLabel(tx.transaction_type)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${tx.status==='posted'?'bg-emerald-500/10 text-emerald-300':'bg-amber-500/10 text-amber-300'}`}>{tx.status}</span></div><p className="mt-1 text-xs text-slate-500">{tx.reference_number || tx.id.slice(0,8)} · {tx.transaction_date} · {tx.business_transaction_lines?.length || 0} {t('line(s)','بند')}</p><p className="mt-1 text-xs text-slate-400">{tx.business_transaction_lines?.map(line=>`${itemById[line.item_id]?.name || 'Item'} × ${line.quantity}`).join(', ')}</p></div>{tx.status==='draft' && <button disabled={busy} onClick={()=>postTransaction(tx.id)} className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Post & update stock','ترحيل وتحديث المخزون')}</button>}</div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No transactions recorded yet.', 'لم يتم تسجيل معاملات بعد.')}</p>}</div>
       </div>}
 
+      {!loading && tab === 'bom' && <div className="space-y-4">
+        <form onSubmit={saveBillOfMaterials} className={`${panel} space-y-3`}>
+          <div><h3 className="font-semibold text-white">{t('Define a product recipe', 'تعريف مكونات المنتج')}</h3><p className="mt-1 text-xs text-slate-500">{t('Enter the quantity of each component needed to make one unit of the finished product.', 'أدخل كمية كل مكون لازمة لإنتاج وحدة واحدة من المنتج النهائي.')}</p></div>
+          <div><label className={label}>{t('Finished product', 'المنتج النهائي')}</label><select required className={field} value={bomForm.finishedItemId} onChange={e=>setBomForm({...bomForm,finishedItemId:e.target.value})}><option value="">{t('Select finished good', 'اختر المنتج النهائي')}</option>{items.filter(item=>item.is_active && item.item_type==='finished_good').map(item=><option key={item.id} value={item.id}>{item.name} ({item.base_unit})</option>)}</select></div>
+          <div className="space-y-2"><div className="flex items-center justify-between"><label className={label}>{t('Components per unit', 'المكونات لكل وحدة')}</label><button type="button" onClick={()=>setBomForm(current=>({...current,lines:[...current.lines,{componentItemId:'',quantityPerUnit:'1'}]}))} className="text-xs font-semibold text-indigo-400">+ {t('Add component','إضافة مكون')}</button></div>
+            {bomForm.lines.map((line,index)=><div key={index} className="grid gap-2 rounded-xl border border-slate-800 p-3 sm:grid-cols-[minmax(0,2fr)_1fr_auto]"><div><label className={label}>{t('Raw material / component','المادة الخام / المكون')}</label><select required className={field} value={line.componentItemId} onChange={e=>setBomForm(current=>({...current,lines:current.lines.map((row,i)=>i===index?{...row,componentItemId:e.target.value}:row)}))}><option value="">{t('Select component','اختر المكون')}</option>{items.filter(item=>item.is_active && item.item_type!=='finished_good' && item.id!==bomForm.finishedItemId).map(item=><option key={item.id} value={item.id}>{item.name} ({item.base_unit})</option>)}</select></div><div><label className={label}>{t('Quantity per finished unit','الكمية لكل وحدة منتجة')}</label><input required type="number" min="0.000001" step="0.000001" className={field} value={line.quantityPerUnit} onChange={e=>setBomForm(current=>({...current,lines:current.lines.map((row,i)=>i===index?{...row,quantityPerUnit:e.target.value}:row)}))} /></div><div className="flex items-end"><button type="button" disabled={bomForm.lines.length===1} onClick={()=>setBomForm(current=>({...current,lines:current.lines.filter((_,i)=>i!==index)}))} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-400 disabled:opacity-30">{t('Remove','حذف')}</button></div></div>)}
+          </div>
+          <button disabled={busy || !items.some(item=>item.is_active && item.item_type==='finished_good')} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{t('Save bill of materials','حفظ قائمة المواد')}</button>
+        </form>
+        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Saved product recipes','قوائم المواد المحفوظة')}</h3>{billsOfMaterials.length ? <div className="space-y-2">{Object.entries(billsOfMaterials.reduce((groups,line)=>{(groups[line.finished_item_id] ||= []).push(line);return groups;},{})).map(([finishedId,lines])=><div key={finishedId} className="rounded-xl border border-slate-800 p-3"><p className="font-semibold text-white">{itemById[finishedId]?.name || t('Finished product','منتج نهائي')}</p><ul className="mt-2 space-y-1 text-sm text-slate-400">{lines.map(line=><li key={line.id}>{itemById[line.component_item_id]?.name || t('Component','مكون')} — {Number(line.quantity_per_unit).toLocaleString()} {t('per unit','لكل وحدة')}</li>)}</ul><button type="button" onClick={()=>setBomForm({finishedItemId:finishedId,lines:lines.map(line=>({componentItemId:line.component_item_id,quantityPerUnit:String(line.quantity_per_unit)}))})} className="mt-3 text-xs font-semibold text-indigo-400">{t('Edit recipe','تعديل القائمة')}</button></div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No bills of materials saved yet.','لا توجد قوائم مواد محفوظة بعد.')}</p>}</div>
+      </div>}
+
       {!loading && tab === 'production' && <div className="space-y-4">
         <form onSubmit={addProductionOrder} className={`${panel} space-y-3`}>
           <div className="flex items-center justify-between gap-2"><h3 className="font-semibold text-white">{t('Create production order', 'إنشاء أمر إنتاج')}</h3><span className="text-xs text-slate-500">{t('Draft first · stock changes only on posting', 'مسودة أولاً · يتغير المخزون عند الترحيل فقط')}</span></div>
@@ -254,12 +289,12 @@ export default function InventoryWorkspace({ accessToken, organizationId, isArab
             <div><label className={label}>{t('Production date', 'تاريخ الإنتاج')}</label><input required type="date" className={field} value={productionForm.productionDate} onChange={e=>setProductionForm({...productionForm,productionDate:e.target.value})} /></div>
             <div><label className={label}>{t('Order number', 'رقم أمر الإنتاج')}</label><input className={field} value={productionForm.orderNumber} onChange={e=>setProductionForm({...productionForm,orderNumber:e.target.value})} /></div>
             <div><label className={label}>{t('Batch number', 'رقم الدفعة')}</label><input className={field} value={productionForm.batchNumber} onChange={e=>setProductionForm({...productionForm,batchNumber:e.target.value})} /></div>
-            <div><label className={label}>{t('Finished product', 'المنتج النهائي')}</label><select required className={field} value={productionForm.finishedItemId} onChange={e=>setProductionForm({...productionForm,finishedItemId:e.target.value})}><option value="">{t('Select finished good', 'اختر المنتج النهائي')}</option>{items.filter(item=>item.is_active && item.item_type==='finished_good').map(item=><option key={item.id} value={item.id}>{item.name} ({item.base_unit})</option>)}</select></div>
+            <div><label className={label}>{t('Finished product', 'المنتج النهائي')}</label><select required className={field} value={productionForm.finishedItemId} onChange={e=>{setProductionForm({...productionForm,finishedItemId:e.target.value});applyBillOfMaterials(e.target.value,productionForm.plannedQuantity);}}><option value="">{t('Select finished good', 'اختر المنتج النهائي')}</option>{items.filter(item=>item.is_active && item.item_type==='finished_good').map(item=><option key={item.id} value={item.id}>{item.name} ({item.base_unit})</option>)}</select></div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div><label className={label}>{t('Raw material location', 'موقع المواد الخام')}</label><select required className={field} value={productionForm.sourceLocationId} onChange={e=>setProductionForm({...productionForm,sourceLocationId:e.target.value})}><option value="">{t('Select location', 'اختر الموقع')}</option>{locations.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
             <div><label className={label}>{t('Finished goods location', 'موقع المنتج النهائي')}</label><select required className={field} value={productionForm.outputLocationId} onChange={e=>setProductionForm({...productionForm,outputLocationId:e.target.value})}><option value="">{t('Select location', 'اختر الموقع')}</option>{locations.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
-            <div><label className={label}>{t('Planned quantity', 'الكمية المخططة')}</label><input required type="number" min="0.0001" step="0.0001" className={field} value={productionForm.plannedQuantity} onChange={e=>setProductionForm({...productionForm,plannedQuantity:e.target.value})} /></div>
+            <div><label className={label}>{t('Planned quantity', 'الكمية المخططة')}</label><input required type="number" min="0.0001" step="0.0001" className={field} value={productionForm.plannedQuantity} onChange={e=>{setProductionForm({...productionForm,plannedQuantity:e.target.value});if(productionForm.finishedItemId)applyBillOfMaterials(productionForm.finishedItemId,e.target.value);}} /></div>
             <div><label className={label}>{t('Produced quantity', 'الكمية المنتجة')}</label><input required type="number" min="0.0001" step="0.0001" className={field} value={productionForm.producedQuantity} onChange={e=>setProductionForm({...productionForm,producedQuantity:e.target.value})} /></div>
           </div>
           <div className="space-y-2"><div className="flex items-center justify-between"><label className={label}>{t('Materials consumed', 'المواد المستهلكة')}</label><button type="button" onClick={()=>setProductionMaterials(current=>[...current,{itemId:'',quantityConsumed:'1',unitCost:''}])} className="text-xs font-semibold text-indigo-400">+ {t('Add material', 'إضافة مادة')}</button></div>
