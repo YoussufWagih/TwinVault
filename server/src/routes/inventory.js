@@ -51,6 +51,24 @@ const transactionSchema = z.object({
   })).min(1).max(200),
 });
 
+const productionOrderSchema = z.object({
+  organizationId: organizationIdSchema,
+  orderNumber: z.string().trim().max(120).optional().nullable(),
+  productionDate: z.string().date().optional().nullable(),
+  batchNumber: z.string().trim().max(120).optional().nullable(),
+  sourceLocationId: z.string().uuid(),
+  outputLocationId: z.string().uuid(),
+  finishedItemId: z.string().uuid(),
+  plannedQuantity: z.number().finite().positive(),
+  producedQuantity: z.number().finite().positive(),
+  notes: z.string().max(5000).optional().nullable(),
+  materials: z.array(z.object({
+    itemId: z.string().uuid(),
+    quantityConsumed: z.number().finite().positive(),
+    unitCost: z.number().finite().nonnegative().optional().nullable(),
+  })).min(1).max(200),
+});
+
 function sendValidationError(res, parsed, message) {
   return res.status(400).json({ error: message, details: parsed.error.flatten() });
 }
@@ -194,6 +212,67 @@ router.post('/transactions/:transactionId/post', async (req, res, next) => {
     });
     if (error) {
       if (['42501'].includes(error.code)) return res.status(403).json({ error: 'You do not have permission to post this transaction.' });
+      if (['22023', 'P0002'].includes(error.code)) return res.status(400).json({ error: error.message });
+      throw error;
+    }
+    return res.json({ result: data });
+  } catch (error) { return next(error); }
+});
+
+router.get('/production-orders', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('production_orders')
+      .select('id,organization_id,order_number,status,production_date,batch_number,source_location_id,output_location_id,finished_item_id,planned_quantity,produced_quantity,notes,posted_at,created_at,production_order_materials(id,item_id,quantity_consumed,unit_cost)')
+      .eq('organization_id', parsed.data)
+      .order('production_date', { ascending: false })
+      .limit(100);
+    if (error) throw error;
+    return res.json({ productionOrders: data ?? [] });
+  } catch (error) { return next(error); }
+});
+
+router.post('/production-orders', async (req, res, next) => {
+  const parsed = productionOrderSchema.safeParse(req.body);
+  if (!parsed.success) return sendValidationError(res, parsed, 'Invalid production order data.');
+  const input = parsed.data;
+  try {
+    const { data, error } = await req.supabase.rpc('create_production_order', {
+      input_organization_id: input.organizationId,
+      input_order_number: input.orderNumber ?? null,
+      input_production_date: input.productionDate ?? null,
+      input_batch_number: input.batchNumber ?? null,
+      input_source_location_id: input.sourceLocationId,
+      input_output_location_id: input.outputLocationId,
+      input_finished_item_id: input.finishedItemId,
+      input_planned_quantity: input.plannedQuantity,
+      input_produced_quantity: input.producedQuantity,
+      input_notes: input.notes ?? null,
+      input_materials: input.materials.map((line) => ({
+        itemId: line.itemId,
+        quantityConsumed: line.quantityConsumed,
+        unitCost: line.unitCost ?? null,
+      })),
+    });
+    if (error) {
+      if (error.code === '42501') return res.status(403).json({ error: 'You do not have permission to create production orders in this workspace.' });
+      if (['22023', '23503', '23514', '22P02'].includes(error.code)) return res.status(400).json({ error: error.message || 'The production order data is invalid.' });
+      throw error;
+    }
+    return res.status(201).json({ productionOrderId: data, status: 'draft' });
+  } catch (error) { return next(error); }
+});
+
+router.post('/production-orders/:productionOrderId/post', async (req, res, next) => {
+  const parsed = z.string().uuid().safeParse(req.params.productionOrderId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid production order ID is required.' });
+  try {
+    const { data, error } = await req.supabase.rpc('post_production_order', {
+      target_production_order_id: parsed.data,
+    });
+    if (error) {
+      if (error.code === '42501') return res.status(403).json({ error: 'You do not have permission to post this production order.' });
       if (['22023', 'P0002'].includes(error.code)) return res.status(400).json({ error: error.message });
       throw error;
     }
