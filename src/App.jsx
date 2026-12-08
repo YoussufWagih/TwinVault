@@ -583,6 +583,7 @@ setOrganizationError('');
       const extracted = result.extraction || {};
       const extractedLineItems = (extracted.lineItems || []).map((item) => ({
         description: item.description || '',
+        descriptionConfidence: item.descriptionConfidence ?? null,
         quantity: item.quantity == null ? '' : String(item.quantity),
         unitPrice: item.unitPrice == null ? '' : String(item.unitPrice),
         amount: item.amount == null ? '' : String(item.amount),
@@ -1426,9 +1427,12 @@ setOrganizationError('');
                             type="text"
                             dir="auto"
                             value={item.description}
-                            onChange={(event) => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.map((line, lineIndex) => lineIndex === index ? { ...line, description: event.target.value } : line) }))}
+                            onChange={(event) => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.map((line, lineIndex) => lineIndex === index ? { ...line, description: event.target.value, descriptionConfidence: null } : line) }))}
                             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
                           />
+                          {typeof item.descriptionConfidence === 'number' && item.descriptionConfidence < 0.85 && (
+                            <p className="mt-1 text-[10px] text-amber-400">{t('Low OCR confidence — check against the original.', 'ثقة التعرف منخفضة — راجع الوصف في الفاتورة الأصلية.')}</p>
+                          )}
                         </div>
                         {[
                           ['quantity', 'Quantity', 'الكمية'],
