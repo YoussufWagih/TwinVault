@@ -199,20 +199,17 @@ router.get('/stock', async (req, res, next) => {
   const parsed = organizationIdSchema.safeParse(req.query.organizationId);
   if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
   try {
-    const { data, error } = await req.supabase.from('stock_movements')
-      .select('item_id,location_id,quantity_delta')
-      .eq('organization_id', parsed.data).limit(10000);
+    const { data, error } = await req.supabase.from('inventory_stock_balances')
+      .select('item_id,location_id,quantity_on_hand')
+      .eq('organization_id', parsed.data)
+      .limit(10000);
     if (error) throw error;
-    const balances = new Map();
-    for (const movement of data ?? []) {
-      const key = `${movement.item_id}:${movement.location_id}`;
-      balances.set(key, (balances.get(key) ?? 0) + Number(movement.quantity_delta));
-    }
     return res.json({
-      balances: [...balances.entries()].map(([key, quantity]) => {
-        const [itemId, locationId] = key.split(':');
-        return { itemId, locationId, quantity: Number(quantity.toFixed(4)) };
-      }),
+      balances: (data ?? []).map((row) => ({
+        itemId: row.item_id,
+        locationId: row.location_id,
+        quantity: Number(row.quantity_on_hand),
+      })),
     });
   } catch (error) { return next(error); }
 });
