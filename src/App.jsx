@@ -1157,7 +1157,7 @@ setOrganizationError('');
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDownloadDocument(doc.id)
+                      onClick={() => handleDownloadDocument(doc.id)}
                       className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 px-3 py-2 text-xs font-semibold text-slate-200"
                     >
                       <Download className="w-3.5 h-3.5" /> {t('Download', 'تنزيل')}
@@ -1413,7 +1413,7 @@ setOrganizationError('');
               />
               {documentUploadError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{documentUploadError}</p>}
               <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200">
-                {t('Upload is enabled; automatic OCR extraction is the next development step. Review file contents before entering extracted values manually.', 'تم تفعيل رفع الملفات؛ وسيكون استخراج البيانات تلقائياً باستخدام OCR في المرحلة التالية.')}
+                {t('After uploading, choose Extract data beside the file to read Arabic or English invoice details. Review every suggested value before saving it as a private invoice.', 'بعد الرفع، اختر استخراج البيانات بجوار الملف لقراءة تفاصيل الفاتورة بالعربية أو الإنجليزية. راجع كل قيمة مقترحة قبل حفظها كفاتورة خاصة.')}
               </div>
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
                 <button type="button" onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
