@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { isSupabaseConfigured, supabaseAuth } from './lib/supabase';
+import { isSupabaseConfigured, supabaseAuth, createUserStorageClient } from './lib/supabase';
 import { apiRequest } from './lib/api';
 import {
   ShieldCheck,
@@ -349,6 +349,15 @@ setOrganizationError('');
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [invoiceSaving, setInvoiceSaving] = useState(false);
   const [invoiceFormError, setInvoiceFormError] = useState('');
+  const [showDocumentUpload, setShowDocumentUpload] = useState(false);
+  const [documentFile, setDocumentFile] = useState(null);
+  const [documentUploadBusy, setDocumentUploadBusy] = useState(false);
+  const [documentUploadError, setDocumentUploadError] = useState('');
+  const [documents, setDocuments] = useState([]);
+  const [documentLoading, setDocumentLoading] = useState(false);
+  const [documentLoadError, setDocumentLoadError] = useState('');
+  const [documentReloadKey, setDocumentReloadKey] = useState(0);
+  const [documentDownloadError, setDocumentDownloadError] = useState('');
   const [invoiceForm, setInvoiceForm] = useState({
     invoiceNumber: '',
     invoiceDate: '',
@@ -444,6 +453,119 @@ setOrganizationError('');
       cancelled = true;
     };
   }, [session?.access_token, selectedOrganizationId, invoiceReloadKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadDocuments = async () => {
+      if (!session?.access_token || !selectedOrganizationId) {
+        setDocuments([]);
+        setDocumentLoading(false);
+        setDocumentLoadError('');
+        return;
+      }
+
+      setDocumentLoading(true);
+      setDocumentLoadError('');
+      try {
+        const result = await apiRequest(
+          `/api/v1/documents?organizationId=${encodeURIComponent(selectedOrganizationId)}`,
+          { accessToken: session.access_token }
+        );
+        if (!cancelled) setDocuments(result.documents || []);
+      } catch (error) {
+        if (!cancelled) setDocumentLoadError(error.message || 'Could not load uploaded documents.');
+      } finally {
+        if (!cancelled) setDocumentLoading(false);
+      }
+    };
+
+    loadDocuments();
+    return () => { cancelled = true; };
+  }, [session?.access_token, selectedOrganizationId, documentReloadKey]);
+
+  const handleUploadDocument = async (event) => {
+    event.preventDefault();
+    if (!session?.access_token || !selectedOrganizationId || !documentFile) return;
+
+    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+    const maxFileSize = 25 * 1024 * 1024;
+    if (!allowedTypes.includes(documentFile.type)) {
+      setDocumentUploadError(t('Choose a PDF, JPG, or PNG file.', 'اختر ملف PDF أو JPG أو PNG.'));
+      return;
+    }
+    if (documentFile.size <= 0 || documentFile.size > maxFileSize) {
+      setDocumentUploadError(t('The file must be smaller than 25 MB.', 'يجب ألا يتجاوز حجم الملف 25 ميجابايت.'));
+      return;
+    }
+
+    setDocumentUploadBusy(true);
+    setDocumentUploadError('');
+    let storageClient;
+    let storagePath;
+    try {
+      storageClient = createUserStorageClient(session.access_token);
+      if (!storageClient) throw new Error('Secure file storage is not configured.');
+
+      const safeFilename = documentFile.name
+        .normalize('NFKD')
+        .replace(/[^a-zA-Z0-9._-]+/g, '_')
+        .slice(-120) || 'invoice';
+      storagePath = `${selectedOrganizationId}/${session.user.id}/${crypto.randomUUID()}-${safeFilename}`;
+
+      const { error: uploadError } = await storageClient
+        .storage
+        .from('private-invoices')
+        .upload(storagePath, documentFile, {
+          contentType: documentFile.type,
+          upsert: false,
+        });
+      if (uploadError) throw uploadError;
+
+      try {
+        await apiRequest('/api/v1/documents', {
+          accessToken: session.access_token,
+          method: 'POST',
+          body: {
+            organizationId: selectedOrganizationId,
+            storagePath,
+            originalFilename: documentFile.name,
+            contentType: documentFile.type,
+            sizeBytes: documentFile.size,
+          },
+        });
+      } catch (metadataError) {
+        await storageClient.storage.from('private-invoices').remove([storagePath]);
+        throw metadataError;
+      }
+
+      setDocumentFile(null);
+      setShowDocumentUpload(false);
+      setDocumentReloadKey((key) => key + 1);
+    } catch (error) {
+      setDocumentUploadError(error.message || t('Could not upload this document.', 'تعذر رفع هذا المستند.'));
+    } finally {
+      setDocumentUploadBusy(false);
+    }
+  };
+
+  const handleDownloadDocument = async (documentId) => {
+    const downloadTab = window.open('about:blank', '_blank');
+    setDocumentDownloadError('');
+    try {
+      const result = await apiRequest(`/api/v1/documents/${documentId}/download`, {
+        accessToken: session.access_token,
+      });
+      if (downloadTab) {
+        downloadTab.location.href = result.signedUrl;
+      } else {
+        window.location.assign(result.signedUrl);
+      }
+    } catch (error) {
+      if (downloadTab) downloadTab.close();
+      setDocumentDownloadError(error.message || t('Could not download this file.', 'تعذر تنزيل هذا الملف.'));
+    }
+  };
 
   const handleCreateInvoice = async (event) => {
     event.preventDefault();
@@ -892,22 +1014,37 @@ setOrganizationError('');
                 {t('Your organization’s private invoice records are loaded from its database.', 'يتم تحميل فواتير مؤسستك الخاصة من قاعدة بياناتها.')}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setInvoiceFormError('');
-                setInvoiceForm((current) => ({
-                  ...current,
-                  invoiceDate: new Date().toISOString().slice(0, 10),
-                }));
-                setShowInvoiceForm(true);
-              }}
-              disabled={!selectedOrganizationId}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-950/20"
-            >
-              <Upload className="w-4 h-4" />
-              <span>{t('Add Invoice', 'إضافة فاتورة')}</span>
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDocumentUploadError('');
+                  setDocumentFile(null);
+                  setShowDocumentUpload(true);
+                }}
+                disabled={!selectedOrganizationId}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold text-sm"
+              >
+                <Upload className="w-4 h-4" />
+                <span>{t('Upload Invoice File', 'رفع ملف فاتورة')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInvoiceFormError('');
+                  setInvoiceForm((current) => ({
+                    ...current,
+                    invoiceDate: new Date().toISOString().slice(0, 10),
+                  }));
+                  setShowInvoiceForm(true);
+                }}
+                disabled={!selectedOrganizationId}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-950/20"
+              >
+                <FileText className="w-4 h-4" />
+                <span>{t('Add Invoice', 'إضافة فاتورة')}</span>
+              </button>
+            </div>
           </div>
 
           {/* KPI Strip */}
@@ -945,6 +1082,43 @@ setOrganizationError('');
               <div className="text-xs text-slate-500 mt-1">{t('Redacted capabilities only', 'القدرات المسموح بنشرها فقط')}</div>
             </div>
           </div>
+
+          {/* Private uploaded invoice files */}
+          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white">{t('Private invoice files', 'ملفات الفواتير الخاصة')}</h2>
+                <p className="text-xs text-slate-400 mt-1">{t('Stored in private organization-scoped cloud storage.', 'محفوظة في تخزين سحابي خاص بمؤسستك.')}</p>
+              </div>
+              <span className="text-xs text-slate-400">{documents.length} {t('files', 'ملفات')}</span>
+            </div>
+            {documentLoading ? (
+              <p className="text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin inline-block me-2" />{t('Loading files...', 'جارٍ تحميل الملفات...')}</p>
+            ) : documentLoadError ? (
+              <p role="alert" className="text-sm text-red-400">{documentLoadError}</p>
+            ) : documents.length === 0 ? (
+              <p className="text-xs text-slate-500">{t('No invoice files uploaded yet.', 'لم يتم رفع ملفات فواتير بعد.')}</p>
+            ) : (
+              <ul className="divide-y divide-slate-800">
+                {documents.map((doc) => (
+                  <li key={doc.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm text-slate-200 truncate">{doc.original_filename}</p>
+                      <p className="text-[11px] text-slate-500">{(doc.size_bytes / (1024 * 1024)).toFixed(2)} MB · {new Date(doc.created_at).toLocaleString()}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadDocument(doc.id)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 px-3 py-2 text-xs font-semibold text-slate-200"
+                    >
+                      <Download className="w-3.5 h-3.5" /> {t('Download', 'تنزيل')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {documentDownloadError && <p role="alert" className="text-xs text-red-400">{documentDownloadError}</p>}
+          </section>
 
           {/* Search & Quick Filter Chips */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
@@ -1140,6 +1314,49 @@ setOrganizationError('');
                 <button type="submit" disabled={invoiceSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
                   {invoiceSaving && <Loader2 className="h-4 w-4 animate-spin" />}
                   {invoiceSaving ? t('Saving...', 'جارٍ الحفظ...') : t('Save invoice', 'حفظ الفاتورة')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showDocumentUpload && activeApp === 'vault' && (
+        <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="upload-document-title" className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 mb-5">
+              <div>
+                <h2 id="upload-document-title" className="text-xl font-bold text-white">{t('Upload a private invoice file', 'رفع ملف فاتورة خاص')}</h2>
+                <p className="mt-1 text-sm text-slate-400">{t('PDF, JPG, or PNG · maximum 25 MB. Files are private to this organization.', 'PDF أو JPG أو PNG · بحد أقصى 25 ميجابايت. الملفات خاصة بهذه المؤسسة.')}</p>
+              </div>
+              <button type="button" onClick={() => setShowDocumentUpload(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={handleUploadDocument} className="space-y-4">
+              <label htmlFor="invoice-document-file" className="block rounded-xl border border-dashed border-slate-600 bg-slate-950 p-5 text-center cursor-pointer hover:border-indigo-500">
+                <Upload className="w-7 h-7 mx-auto mb-2 text-indigo-400" />
+                <span className="block text-sm font-semibold text-slate-200">{documentFile?.name || t('Choose an invoice file', 'اختر ملف الفاتورة')}</span>
+                <span className="block text-xs text-slate-500 mt-1">{documentFile ? `${(documentFile.size / (1024 * 1024)).toFixed(2)} MB` : t('Select a PDF, JPG, or PNG file', 'اختر ملف PDF أو JPG أو PNG')}</span>
+              </label>
+              <input
+                id="invoice-document-file"
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                onChange={(event) => {
+                  setDocumentFile(event.target.files?.[0] || null);
+                  setDocumentUploadError('');
+                }}
+                className="sr-only"
+                required
+              />
+              {documentUploadError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{documentUploadError}</p>}
+              <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200">
+                {t('Upload is enabled; automatic OCR extraction is the next development step. Review file contents before entering extracted values manually.', 'تم تفعيل رفع الملفات؛ وسيكون استخراج البيانات تلقائياً باستخدام OCR في المرحلة التالية.')}
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
+                <button type="button" onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
+                <button type="submit" disabled={documentUploadBusy || !documentFile} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
+                  {documentUploadBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {documentUploadBusy ? t('Uploading...', 'جارٍ الرفع...') : t('Upload file', 'رفع الملف')}
                 </button>
               </div>
             </form>
