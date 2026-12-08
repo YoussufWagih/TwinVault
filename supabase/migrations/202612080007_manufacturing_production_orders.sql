@@ -164,8 +164,10 @@ begin
     raise exception 'Planned and produced quantities must be positive' using errcode = '22023';
   end if;
 
-  if input_materials is null or jsonb_typeof(input_materials) is distinct from 'array'
-    or jsonb_array_length(input_materials) < 1 or jsonb_array_length(input_materials) > 200 then
+  if input_materials is null or jsonb_typeof(input_materials) is distinct from 'array' then
+    raise exception 'Production materials must be provided as an array' using errcode = '22023';
+  end if;
+  if jsonb_array_length(input_materials) < 1 or jsonb_array_length(input_materials) > 200 then
     raise exception 'A production order must contain between 1 and 200 material lines' using errcode = '22023';
   end if;
 
