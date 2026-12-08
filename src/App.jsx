@@ -413,7 +413,7 @@ setOrganizationError('');
         if (cancelled) return;
 
         const records = (result.invoices || []).map((row) => {
-          const date = row.invoice_date || row.created_at?.slice(0, 10) || '';
+          const date = row.invoice_date || ''; // Never present the record creation date as the invoice date.
           return {
             id: row.invoice_number || row.id,
             dbId: row.id,
