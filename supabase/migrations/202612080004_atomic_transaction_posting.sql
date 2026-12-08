@@ -10,6 +10,7 @@ as $$
 declare
   tx public.business_transactions%rowtype;
   line public.business_transaction_lines%rowtype;
+  stock_check record;
   item_is_active boolean;
   partner_type text;
   available_quantity numeric(18,4);
@@ -55,7 +56,7 @@ begin
     if tx.destination_location_id is null then
       raise exception 'Select the receiving location before posting a purchase' using errcode = '22023';
     end if;
-    select location_type into partner_type
+    select partner_type into partner_type
     from public.business_partners
     where id = tx.partner_id and organization_id = tx.organization_id and is_active;
     if tx.partner_id is null or partner_type is null or partner_type not in ('supplier','both') then
@@ -99,8 +100,31 @@ begin
     end if;
   end if;
 
-  -- Serialize posting for each affected item/location to prevent concurrent
-  -- dispatches from both consuming the same available stock.
+  -- Serialize posting per affected source item/location and validate the
+  -- aggregate quantity, so duplicate lines cannot oversell the same stock.
+  if tx.transaction_type in ('sale','transfer') then
+    for stock_check in
+      select item_id, sum(quantity) as required_quantity
+      from public.business_transaction_lines
+      where organization_id = tx.organization_id and transaction_id = tx.id
+      group by item_id
+      order by item_id
+    loop
+      perform pg_advisory_xact_lock(hashtextextended(
+        tx.organization_id::text || ':' || stock_check.item_id::text || ':' || tx.source_location_id::text, 0
+      ));
+      select coalesce(sum(quantity_delta), 0) into available_quantity
+      from public.stock_movements
+      where organization_id = tx.organization_id
+        and item_id = stock_check.item_id and location_id = tx.source_location_id;
+
+      if available_quantity < stock_check.required_quantity then
+        raise exception 'Insufficient stock for item % at the selected location (available %, required %)',
+          stock_check.item_id, available_quantity, stock_check.required_quantity using errcode = '22023';
+      end if;
+    end loop;
+  end if;
+
   for line in
     select * from public.business_transaction_lines
     where organization_id = tx.organization_id and transaction_id = tx.id
