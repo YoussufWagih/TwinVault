@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { isSupabaseConfigured, supabaseAuth, createUserStorageClient } from './lib/supabase';
 import { apiRequest } from './lib/api';
+import InventoryWorkspace from './components/InventoryWorkspace';
 import {
   ShieldCheck,
   Search,
@@ -1136,6 +1137,15 @@ setOrganizationError('');
               </button>
             </div>
           </div>
+
+          {/* Inventory, purchasing, sales and multi-location stock workspace */}
+          {selectedOrganizationId && session?.access_token && (
+            <InventoryWorkspace
+              accessToken={session.access_token}
+              organizationId={selectedOrganizationId}
+              isArabic={isArabic}
+            />
+          )}
 
           {/* KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
