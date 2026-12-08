@@ -31,24 +31,46 @@ function readLineItem(item, key) {
 function normalizeInvoiceResult(result) {
   const document = result?.documents?.[0];
   const fields = document?.fields ?? {};
-  const firstItem = fields.Items?.valueArray?.[0] ?? null;
   const rawText = typeof result?.content === 'string' ? result.content.slice(0, 10000) : '';
+  const lineItems = (fields.Items?.valueArray ?? []).slice(0, 100).map((item) => {
+    const quantity = readLineItem(item, 'Quantity');
+    const unitPrice = readLineItem(item, 'UnitPrice');
+    const detectedAmount = readLineItem(item, 'Amount');
+    const calculatedAmount = typeof quantity === 'number' && typeof unitPrice === 'number'
+      ? quantity * unitPrice
+      : null;
+
+    return {
+      description: readLineItem(item, 'Description'),
+      quantity,
+      unitPrice,
+      amount: detectedAmount ?? calculatedAmount,
+    };
+  });
+  const materials = [...new Set(
+    lineItems.map((item) => item.description?.trim()).filter(Boolean)
+  )];
+  const invoiceTotal = readField(fields, 'InvoiceTotal');
+  const canCalculateTotal = lineItems.length > 0 && lineItems.every(
+    (item) => typeof item.amount === 'number' && Number.isFinite(item.amount)
+  );
+  const calculatedTotal = canCalculateTotal
+    ? lineItems.reduce((sum, item) => sum + item.amount, 0)
+    : null;
 
   return {
     invoiceNumber: readField(fields, 'InvoiceId'),
     invoiceDate: readField(fields, 'InvoiceDate'),
     buyerName: readField(fields, 'CustomerName'),
     supplierName: readField(fields, 'VendorName'),
-    material: readLineItem(firstItem, 'Description'),
-    unitCost: readLineItem(firstItem, 'UnitPrice'),
-    netSpend: readField(fields, 'InvoiceTotal'),
+    // A single invoice may contain many materials. Never represent only its first item.
+    material: materials.length ? materials.join(', ') : null,
+    // Unit cost is only meaningful as an invoice-level value for a single-item invoice.
+    unitCost: lineItems.length === 1 ? lineItems[0].unitPrice : null,
+    // Prefer the invoice's explicit total; use a complete line-item sum only as a fallback.
+    netSpend: invoiceTotal ?? calculatedTotal,
     currencyCode: fields.InvoiceTotal?.valueCurrency?.currencyCode ?? readField(fields, 'CurrencyCode'),
-    lineItems: (fields.Items?.valueArray ?? []).slice(0, 100).map((item) => ({
-      description: readLineItem(item, 'Description'),
-      quantity: readLineItem(item, 'Quantity'),
-      unitPrice: readLineItem(item, 'UnitPrice'),
-      amount: readLineItem(item, 'Amount'),
-    })),
+    lineItems,
     rawText,
     modelId: result?.modelId ?? 'prebuilt-invoice',
   };
