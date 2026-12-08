@@ -1,0 +1,40 @@
+name: TwinVault CI
+
+on:
+  push:
+    branches:
+      - milestone-2-sync
+  pull_request:
+    branches:
+      - milestone-2-sync
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install API dependencies
+        run: npm ci --prefix server
+
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Check API JavaScript syntax
+        run: npm run api:check
+
+      - name: Build frontend
+        run: npm run build
