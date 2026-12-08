@@ -656,7 +656,10 @@ setOrganizationError('');
     setInvoiceSaving(true);
     setInvoiceFormError('');
     try {
-      const numericValue = (value) => value.trim() === '' ? null : Number(value);
+      const numericValue = (value) => {
+        const normalized = String(value ?? '').trim();
+        return normalized === '' ? null : Number(normalized);
+      };
       const result = await apiRequest('/api/v1/invoices', {
         accessToken: session.access_token,
         method: 'POST',
@@ -677,7 +680,7 @@ setOrganizationError('');
           capacity: invoiceForm.capacity.trim() || null,
           ocrNotes: invoiceForm.ocrNotes.trim() || null,
           lineItems: (invoiceForm.lineItems || []).map((item) => ({
-            description: item.description.trim() || null,
+            description: String(item.description ?? '').trim() || null,
             quantity: numericValue(String(item.quantity ?? '')),
             unitPrice: numericValue(String(item.unitPrice ?? '')),
             amount: numericValue(String(item.amount ?? '')),
