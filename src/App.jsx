@@ -358,6 +358,8 @@ setOrganizationError('');
   const [documentLoadError, setDocumentLoadError] = useState('');
   const [documentReloadKey, setDocumentReloadKey] = useState(0);
   const [documentDownloadError, setDocumentDownloadError] = useState('');
+  const [documentOcrError, setDocumentOcrError] = useState('');
+  const [ocrBusyDocumentId, setOcrBusyDocumentId] = useState(null);
   const [invoiceForm, setInvoiceForm] = useState({
     invoiceNumber: '',
     invoiceDate: '',
@@ -372,6 +374,7 @@ setOrganizationError('');
     marginPercent: '',
     industry: '',
     capacity: '',
+    ocrNotes: '',
   });
 
   // APP 2: Public Index State
@@ -567,6 +570,40 @@ setOrganizationError('');
     }
   };
 
+  const handleExtractDocument = async (documentId) => {
+    setOcrBusyDocumentId(documentId);
+    setDocumentOcrError('');
+    try {
+      const result = await apiRequest(`/api/v1/documents/${documentId}/extract`, {
+        accessToken: session.access_token,
+        method: 'POST',
+      });
+      const extracted = result.extraction || {};
+      setInvoiceForm({
+        invoiceNumber: extracted.invoiceNumber || '',
+        invoiceDate: extracted.invoiceDate || '',
+        buyerName: extracted.buyerName || '',
+        supplierName: extracted.supplierName || '',
+        factoryName: '',
+        factoryRegion: '',
+        material: extracted.material || '',
+        sku: '',
+        unitCost: extracted.unitCost == null ? '' : String(extracted.unitCost),
+        netSpend: extracted.netSpend == null ? '' : String(extracted.netSpend),
+        marginPercent: '',
+        industry: '',
+        capacity: '',
+        ocrNotes: extracted.rawText || '',
+      });
+      setInvoiceFormError('');
+      setShowInvoiceForm(true);
+    } catch (error) {
+      setDocumentOcrError(error.message || t('Could not extract this invoice.', 'تعذر استخراج بيانات هذه الفاتورة.'));
+    } finally {
+      setOcrBusyDocumentId(null);
+    }
+  };
+
   const handleCreateInvoice = async (event) => {
     event.preventDefault();
     if (!session?.access_token || !selectedOrganizationId) return;
@@ -593,6 +630,7 @@ setOrganizationError('');
           marginPercent: numericValue(invoiceForm.marginPercent),
           industry: invoiceForm.industry.trim() || null,
           capacity: invoiceForm.capacity.trim() || null,
+          ocrNotes: invoiceForm.ocrNotes.trim() || null,
         },
       });
 
@@ -611,6 +649,7 @@ setOrganizationError('');
         marginPercent: '',
         industry: '',
         capacity: '',
+        ocrNotes: '',
       });
       setShowInvoiceForm(false);
       setInvoiceReloadKey((key) => key + 1);
@@ -1106,18 +1145,30 @@ setOrganizationError('');
                       <p className="text-sm text-slate-200 truncate">{doc.original_filename}</p>
                       <p className="text-[11px] text-slate-500">{(doc.size_bytes / (1024 * 1024)).toFixed(2)} MB · {doc.created_at.slice(0, 10)}</p>
                     </div>
+                    <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => handleDownloadDocument(doc.id)}
+                      onClick={() => handleExtractDocument(doc.id)}
+                      disabled={ocrBusyDocumentId === doc.id}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      {ocrBusyDocumentId === doc.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+                      {ocrBusyDocumentId === doc.id ? t('Extracting...', 'جارٍ الاستخراج...') : t('Extract data', 'استخراج البيانات')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadDocument(doc.id)
                       className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 px-3 py-2 text-xs font-semibold text-slate-200"
                     >
                       <Download className="w-3.5 h-3.5" /> {t('Download', 'تنزيل')}
                     </button>
+                    </div>
                   </li>
                 ))}
               </ul>
             )}
             {documentDownloadError && <p role="alert" className="text-xs text-red-400">{documentDownloadError}</p>}
+            {documentOcrError && <p role="alert" className="text-xs text-red-400">{documentOcrError}</p>}
           </section>
 
           {/* Search & Quick Filter Chips */}
@@ -1276,6 +1327,7 @@ setOrganizationError('');
               <button type="button" onClick={() => setShowInvoiceForm(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreateInvoice} className="space-y-5">
+              <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
                   ['invoiceNumber', 'Invoice number', 'رقم الفاتورة', true],
@@ -1307,6 +1359,17 @@ setOrganizationError('');
                     />
                   </div>
                 ))}
+              </div>
+              <div>
+                <label htmlFor="invoice-ocr-notes" className="mb-1.5 block text-xs font-semibold text-slate-300">{t('Extracted text (reviewable)', 'النص المستخرج (قابل للمراجعة)')}</label>
+                <textarea
+                  id="invoice-ocr-notes"
+                  dir="auto"
+                  rows={4}
+                  value={invoiceForm.ocrNotes}
+                  onChange={(event) => setInvoiceForm((current) => ({ ...current, ocrNotes: event.target.value }))}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
               </div>
               {invoiceFormError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{invoiceFormError}</p>}
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
