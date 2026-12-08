@@ -195,6 +195,20 @@ router.post('/transactions/:transactionId/post', async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+router.get('/movements', async (req, res, next) => {
+  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
+  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  try {
+    const { data, error } = await req.supabase.from('stock_movements')
+      .select('id,organization_id,transaction_id,transaction_line_id,item_id,location_id,quantity_delta,unit_cost,movement_reason,created_by,created_at')
+      .eq('organization_id', parsed.data)
+      .order('created_at', { ascending: false })
+      .limit(250);
+    if (error) throw error;
+    return res.json({ movements: data ?? [] });
+  } catch (error) { return next(error); }
+});
+
 router.get('/stock', async (req, res, next) => {
   const parsed = organizationIdSchema.safeParse(req.query.organizationId);
   if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
