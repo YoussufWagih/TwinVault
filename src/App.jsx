@@ -346,6 +346,24 @@ setOrganizationError('');
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [syncFeedback, setSyncFeedback] = useState(null);
   const [pendingPublish, setPendingPublish] = useState(null);
+  const [showInvoiceForm, setShowInvoiceForm] = useState(false);
+  const [invoiceSaving, setInvoiceSaving] = useState(false);
+  const [invoiceFormError, setInvoiceFormError] = useState('');
+  const [invoiceForm, setInvoiceForm] = useState({
+    invoiceNumber: '',
+    invoiceDate: new Date().toISOString().slice(0, 10),
+    buyerName: '',
+    supplierName: '',
+    factoryName: '',
+    factoryRegion: '',
+    material: '',
+    sku: '',
+    unitCost: '',
+    netSpend: '',
+    marginPercent: '',
+    industry: '',
+    capacity: '',
+  });
 
   // APP 2: Public Index State
   const [publicFirms, setPublicFirms] = useState(INITIAL_PUBLIC_FIRMS);
@@ -426,6 +444,60 @@ setOrganizationError('');
       cancelled = true;
     };
   }, [session?.access_token, selectedOrganizationId, invoiceReloadKey]);
+
+  const handleCreateInvoice = async (event) => {
+    event.preventDefault();
+    if (!session?.access_token || !selectedOrganizationId) return;
+
+    setInvoiceSaving(true);
+    setInvoiceFormError('');
+    try {
+      const numericValue = (value) => value.trim() === '' ? null : Number(value);
+      const result = await apiRequest('/api/v1/invoices', {
+        accessToken: session.access_token,
+        method: 'POST',
+        body: {
+          organizationId: selectedOrganizationId,
+          invoiceNumber: invoiceForm.invoiceNumber.trim(),
+          invoiceDate: invoiceForm.invoiceDate || null,
+          buyerName: invoiceForm.buyerName.trim() || null,
+          supplierName: invoiceForm.supplierName.trim() || null,
+          factoryName: invoiceForm.factoryName.trim() || null,
+          factoryRegion: invoiceForm.factoryRegion.trim() || null,
+          material: invoiceForm.material.trim() || null,
+          sku: invoiceForm.sku.trim() || null,
+          unitCost: numericValue(invoiceForm.unitCost),
+          netSpend: numericValue(invoiceForm.netSpend),
+          marginPercent: numericValue(invoiceForm.marginPercent),
+          industry: invoiceForm.industry.trim() || null,
+          capacity: invoiceForm.capacity.trim() || null,
+        },
+      });
+
+      if (!result.invoice) throw new Error('The invoice was not returned by the server.');
+      setInvoiceForm({
+        invoiceNumber: '',
+        invoiceDate: new Date().toISOString().slice(0, 10),
+        buyerName: '',
+        supplierName: '',
+        factoryName: '',
+        factoryRegion: '',
+        material: '',
+        sku: '',
+        unitCost: '',
+        netSpend: '',
+        marginPercent: '',
+        industry: '',
+        capacity: '',
+      });
+      setShowInvoiceForm(false);
+      setInvoiceReloadKey((key) => key + 1);
+    } catch (error) {
+      setInvoiceFormError(error.message || 'Could not save this invoice.');
+    } finally {
+      setInvoiceSaving(false);
+    }
+  };
 
   // --------------------------------------------------------------------------
   // APP 1: Filtered Records & KPIs
@@ -822,12 +894,12 @@ setOrganizationError('');
             </div>
             <button
               type="button"
-              disabled
-              title={t('Real invoice storage will be enabled in the next integration step.', 'سيتم تفعيل تخزين الفواتير الفعلي في خطوة الربط التالية.')}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600/40 text-white/70 font-semibold text-sm shadow-lg shadow-indigo-950/20 cursor-not-allowed"
+              onClick={() => { setInvoiceFormError(''); setShowInvoiceForm(true); }}
+              disabled={!selectedOrganizationId}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-950/20"
             >
               <Upload className="w-4 h-4" />
-              <span>{t('Invoice storage coming next', 'سيتم تفعيل تخزين الفواتير لاحقاً')}</span>
+              <span>{t('Add Invoice', 'إضافة فاتورة')}</span>
             </button>
           </div>
 
@@ -1010,6 +1082,62 @@ setOrganizationError('');
               </>
           )}
      </main>
+      )}
+
+      {showInvoiceForm && activeApp === 'vault' && (
+        <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="add-invoice-title" className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 mb-6">
+              <div>
+                <h2 id="add-invoice-title" className="text-xl font-bold text-white">{t('Add private invoice', 'إضافة فاتورة خاصة')}</h2>
+                <p className="mt-1 text-sm text-slate-400">{t('Save this record to the selected company workspace.', 'احفظ هذا السجل في مساحة عمل الشركة المحددة.')}</p>
+              </div>
+              <button type="button" onClick={() => setShowInvoiceForm(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={handleCreateInvoice} className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {[
+                  ['invoiceNumber', 'Invoice number', 'رقم الفاتورة', true],
+                  ['invoiceDate', 'Invoice date', 'تاريخ الفاتورة', false, 'date'],
+                  ['buyerName', 'Buyer name', 'اسم المشتري'],
+                  ['supplierName', 'Supplier name', 'اسم المورد'],
+                  ['factoryName', 'Factory name', 'اسم المصنع'],
+                  ['factoryRegion', 'Factory location / region', 'موقع المصنع / المنطقة'],
+                  ['material', 'Material', 'الخامة'],
+                  ['sku', 'SKU / product code', 'رمز المنتج'],
+                  ['unitCost', 'Unit cost', 'تكلفة الوحدة', false, 'number'],
+                  ['netSpend', 'Net spend / invoice total', 'صافي الإنفاق / إجمالي الفاتورة', false, 'number'],
+                  ['marginPercent', 'Margin (%)', 'هامش الربح (%)', false, 'number'],
+                  ['industry', 'Industry', 'الصناعة'],
+                  ['capacity', 'Production capacity', 'الطاقة الإنتاجية'],
+                ].map(([key, label, arabicLabel, required, type]) => (
+                  <div key={key}>
+                    <label htmlFor={`invoice-${key}`} className="mb-1.5 block text-xs font-semibold text-slate-300">{t(label, arabicLabel)}{required ? ' *' : ''}</label>
+                    <input
+                      id={`invoice-${key}`}
+                      type={type || 'text'}
+                      required={Boolean(required)}
+                      min={type === 'number' ? '0' : undefined}
+                      max={key === 'marginPercent' ? '100' : undefined}
+                      step={type === 'number' ? 'any' : undefined}
+                      value={invoiceForm[key]}
+                      onChange={(event) => setInvoiceForm((current) => ({ ...current, [key]: event.target.value }))}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+              {invoiceFormError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{invoiceFormError}</p>}
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
+                <button type="button" onClick={() => setShowInvoiceForm(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
+                <button type="submit" disabled={invoiceSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
+                  {invoiceSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {invoiceSaving ? t('Saving...', 'جارٍ الحفظ...') : t('Save invoice', 'حفظ الفاتورة')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* ==================================================================== */}
