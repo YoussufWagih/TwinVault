@@ -1443,7 +1443,7 @@ setOrganizationError('');
                               const lineItems = current.lineItems.map((line, lineIndex) => lineIndex === index
                                 ? { ...line, description: event.target.value, descriptionConfidence: null }
                                 : line);
-                              const materials = [...new Set(lineItems.map((line) => line.description.trim()).filter(Boolean))];
+                              const materials = [...new Set(lineItems.map((line) => String(line.description ?? '').trim()).filter(Boolean))];
                               return { ...current, lineItems, material: materials.join(', ') };
                             })}
                             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
@@ -1496,7 +1496,7 @@ setOrganizationError('');
                             type="button"
                             onClick={() => setInvoiceForm((current) => {
                               const lineItems = current.lineItems.filter((_, lineIndex) => lineIndex !== index);
-                              const materials = [...new Set(lineItems.map((line) => line.description.trim()).filter(Boolean))];
+                              const materials = [...new Set(lineItems.map((line) => String(line.description ?? '').trim()).filter(Boolean))];
                               const total = calculateCompleteLineItemsTotal(lineItems);
                               return {
                                 ...current,
