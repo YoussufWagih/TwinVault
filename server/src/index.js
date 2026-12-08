@@ -9,6 +9,7 @@ import organizationsRouter from './routes/organizations.js';
 import invoicesRouter from './routes/invoices.js';
 import documentsRouter from './routes/documents.js';
 import invoiceOcrRouter from './routes/invoice-ocr.js';
+import inventoryRouter from './routes/inventory.js';
 
 const app = express();
 const port = Number(process.env.PORT || 4000);
@@ -39,6 +40,7 @@ app.get('/api/v1/me', (req, res) => {
 });
 app.use('/api/v1/organizations', organizationsRouter);
 app.use('/api/v1/invoices', invoicesRouter);
+app.use('/api/v1/inventory', inventoryRouter);
 app.use('/api/v1/documents', documentsRouter);
 app.use('/api/v1/documents', invoiceOcrRouter);
 
