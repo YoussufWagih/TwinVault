@@ -375,6 +375,7 @@ setOrganizationError('');
     industry: '',
     capacity: '',
     ocrNotes: '',
+    lineItems: [],
   });
 
   // APP 2: Public Index State
@@ -429,6 +430,7 @@ setOrganizationError('');
             capacity: row.capacity || '',
             tags: row.private_tags || [],
             ocrNotes: row.ocr_notes || '',
+            lineItems: Array.isArray(row.line_items) ? row.line_items : [],
             firmName: row.supplier_name || row.factory_name || '',
             firmLocation: row.factory_region || '',
             industry: row.industry || '',
@@ -594,6 +596,12 @@ setOrganizationError('');
         industry: '',
         capacity: '',
         ocrNotes: extracted.rawText || '',
+        lineItems: (extracted.lineItems || []).map((item) => ({
+          description: item.description || '',
+          quantity: item.quantity == null ? '' : String(item.quantity),
+          unitPrice: item.unitPrice == null ? '' : String(item.unitPrice),
+          amount: item.amount == null ? '' : String(item.amount),
+        })),
       });
       setInvoiceFormError('');
       setShowInvoiceForm(true);
@@ -631,6 +639,12 @@ setOrganizationError('');
           industry: invoiceForm.industry.trim() || null,
           capacity: invoiceForm.capacity.trim() || null,
           ocrNotes: invoiceForm.ocrNotes.trim() || null,
+          lineItems: (invoiceForm.lineItems || []).map((item) => ({
+            description: item.description.trim() || null,
+            quantity: numericValue(String(item.quantity ?? '')),
+            unitPrice: numericValue(String(item.unitPrice ?? '')),
+            amount: numericValue(String(item.amount ?? '')),
+          })).filter((item) => item.description || item.quantity != null || item.unitPrice != null || item.amount != null),
         },
       });
 
@@ -650,6 +664,7 @@ setOrganizationError('');
         industry: '',
         capacity: '',
         ocrNotes: '',
+        lineItems: [],
       });
       setShowInvoiceForm(false);
       setInvoiceReloadKey((key) => key + 1);
@@ -1360,6 +1375,68 @@ setOrganizationError('');
                   </div>
                 ))}
               </div>
+              <section className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">{t('Invoice line items', 'بنود الفاتورة')}</h3>
+                    <p className="text-xs text-slate-400 mt-1">{t('All detected products and services are listed here. Review and correct them before saving.', 'تظهر هنا جميع المنتجات والخدمات المكتشفة. راجعها وصححها قبل الحفظ.')}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceForm((current) => ({ ...current, lineItems: [...(current.lineItems || []), { description: '', quantity: '', unitPrice: '', amount: '' }] }))}
+                    className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    + {t('Add line item', 'إضافة بند')}
+                  </button>
+                </div>
+                {(invoiceForm.lineItems || []).length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-700 p-3 text-xs text-slate-500">{t('No line items were detected. You can add them manually.', 'لم يتم اكتشاف بنود. يمكنك إضافتها يدويًا.')}</p>
+                ) : (
+                  <div className="space-y-3">
+                    {(invoiceForm.lineItems || []).map((item, index) => (
+                      <div key={index} className="grid grid-cols-1 sm:grid-cols-12 gap-2 rounded-lg border border-slate-800 p-3">
+                        <div className="sm:col-span-5">
+                          <label className="mb-1 block text-[11px] font-medium text-slate-400">{t('Description', 'الوصف')}</label>
+                          <input
+                            type="text"
+                            dir="auto"
+                            value={item.description}
+                            onChange={(event) => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.map((line, lineIndex) => lineIndex === index ? { ...line, description: event.target.value } : line) }))}
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
+                          />
+                        </div>
+                        {[
+                          ['quantity', 'Quantity', 'الكمية'],
+                          ['unitPrice', 'Unit price', 'سعر الوحدة'],
+                          ['amount', 'Line total', 'إجمالي البند'],
+                        ].map(([key, label, arabicLabel]) => (
+                          <div key={key} className="sm:col-span-2">
+                            <label className="mb-1 block text-[11px] font-medium text-slate-400">{t(label, arabicLabel)}</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={item[key]}
+                              onChange={(event) => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.map((line, lineIndex) => lineIndex === index ? { ...line, [key]: event.target.value } : line) }))}
+                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
+                            />
+                          </div>
+                        ))}
+                        <div className="sm:col-span-1 flex items-end">
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.filter((_, lineIndex) => lineIndex !== index) }))}
+                            aria-label={t('Remove line item', 'حذف البند')}
+                            className="w-full rounded-lg border border-rose-900/70 px-2 py-2 text-xs text-rose-300 hover:bg-rose-950/40"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
               <div>
                 <label htmlFor="invoice-ocr-notes" className="mb-1.5 block text-xs font-semibold text-slate-300">{t('Extracted text (reviewable)', 'النص المستخرج (قابل للمراجعة)')}</label>
                 <textarea
