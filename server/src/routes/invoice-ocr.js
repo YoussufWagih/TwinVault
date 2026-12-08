@@ -42,7 +42,7 @@ function normalizeInvoiceResult(result) {
     material: readLineItem(firstItem, 'Description'),
     unitCost: readLineItem(firstItem, 'UnitPrice'),
     netSpend: readField(fields, 'InvoiceTotal'),
-    currencyCode: readField(fields, '徵CurrencyCode') ?? readField(fields, 'CurrencyCode'),
+    currencyCode: fields.InvoiceTotal?.valueCurrency?.currencyCode ?? readField(fields, 'CurrencyCode'),
     lineItems: (fields.Items?.valueArray ?? []).slice(0, 100).map((item) => ({
       description: readLineItem(item, 'Description'),
       quantity: readLineItem(item, 'Quantity'),
