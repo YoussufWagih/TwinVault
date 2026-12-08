@@ -759,14 +759,7 @@ setOrganizationError('');
       }, ...prev];
     });
 
-    setPrivateRecords((prev) =>
-      prev.map((item) => item.id === record.id ? { ...item, syncedToPublic: true } : item)
-    );
-    setSelectedRecord((prev) => prev && prev.id === record.id
-      ? { ...prev, syncedToPublic: true }
-      : prev
-    );
-
+    // This is a local-only preview until a persistent publication workflow is implemented.
     setSyncFeedback({
       firmName: record.firmName,
       stripped: ['Buyer identity', 'Factory identity and contact details', 'SKU and OCR notes', 'Unit cost, net spend, and margin', 'Private tags and source-document metadata'],
@@ -1770,7 +1763,7 @@ setOrganizationError('');
                     className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-colors cursor-pointer"
                   >
                     <ArrowRightLeft className="w-4 h-4" />
-                    <span>{t('Sync Redacted Capabilities to ', 'نشر القدرات بعد حجب البيانات إلى ')}{t('Public Index', 'الدليل العام')}</span>
+                    <span>{t('Preview Redacted Capabilities for ', 'معاينة القدرات بعد حجب البيانات لـ ')}{t('Public Index', 'الدليل العام')}</span>
                   </button>
                 </div>
 
@@ -1779,11 +1772,11 @@ setOrganizationError('');
                   <div className="bg-slate-950 border border-emerald-500/40 rounded-xl p-4 space-y-3 text-xs">
                     <div className="font-semibold text-emerald-400 flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4" />
-                      Safely Synced "{syncFeedback.firmName}" to APP 2!
+                      Previewed redacted profile for "{syncFeedback.firmName}"
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="bg-red-950/30 border border-red-900/50 rounded-lg p-2.5">
-                        <div className="font-bold text-red-400 mb-1">STRIPPED (Kept Private):</div>
+                        <div className="font-bold text-red-400 mb-1">EXCLUDED FROM PREVIEW (Remains Private):</div>
                         <ul className="space-y-0.5 text-red-200/80">
                           {syncFeedback.stripped.map((item, idx) => (
                             <li key={idx}>• {item}</li>
@@ -1791,7 +1784,7 @@ setOrganizationError('');
                         </ul>
                       </div>
                       <div className="bg-emerald-950/30 border border-emerald-900/50 rounded-lg p-2.5">
-                        <div className="font-bold text-emerald-400 mb-1">PUBLISHED (To APP 2):</div>
+                        <div className="font-bold text-emerald-400 mb-1">PREVIEW ONLY (Not Published):</div>
                         <ul className="space-y-0.5 text-emerald-200/80">
                           {syncFeedback.published.map((item, idx) => (
                             <li key={idx}>• {item}</li>
