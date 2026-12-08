@@ -14,6 +14,7 @@ function readField(fields, key) {
   if (typeof field.valueString === 'string') return field.valueString;
   if (typeof field.valueDate === 'string') return field.valueDate;
   if (typeof field.valueNumber === 'number') return field.valueNumber;
+  if (typeof field.valueInteger === 'number') return field.valueInteger;
   if (typeof field.valueCurrency?.amount === 'number') return field.valueCurrency.amount;
   if (typeof field.content === 'string') return field.content;
   return null;
@@ -24,7 +25,9 @@ function readLineItem(item, key) {
   if (!field) return null;
   if (typeof field.valueString === 'string') return field.valueString;
   if (typeof field.valueNumber === 'number') return field.valueNumber;
+  if (typeof field.valueInteger === 'number') return field.valueInteger;
   if (typeof field.valueCurrency?.amount === 'number') return field.valueCurrency.amount;
+  if (typeof field.content === 'string') return field.content;
   return null;
 }
 
