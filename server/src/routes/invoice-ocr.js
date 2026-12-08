@@ -45,6 +45,7 @@ function normalizeInvoiceResult(result) {
 
     return {
       description: readLineItem(item, 'Description'),
+      descriptionConfidence: item?.valueObject?.Description?.confidence ?? null,
       quantity,
       unitPrice,
       amount: detectedAmount ?? calculatedAmount,
