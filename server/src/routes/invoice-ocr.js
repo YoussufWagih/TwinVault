@@ -20,6 +20,44 @@ function readField(fields, key) {
   return null;
 }
 
+function normalizeInvoiceDate(field) {
+  if (!field) return null;
+
+  const candidates = [field.valueDate, field.valueString, field.content];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || !candidate.trim()) continue;
+    const value = candidate.trim();
+
+    // Keep ISO dates as-is; HTML date inputs and the API both expect YYYY-MM-DD.
+    const isoMatch = value.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+    if (isoMatch) {
+      const [, year, month, day] = isoMatch;
+      const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+      if (
+        date.getUTCFullYear() === Number(year) &&
+        date.getUTCMonth() === Number(month) - 1 &&
+        date.getUTCDate() === Number(day)
+      ) return `${year}-${month}-${day}`;
+    }
+
+    // Azure sometimes supplies the printed date as text (for example, "June 2, 2030").
+    // Parse only unambiguous month-name dates; avoid guessing day/month order.
+    if (/[a-z]/i.test(value)) {
+      const timestamp = Date.parse(value);
+      if (Number.isFinite(timestamp)) {
+        const date = new Date(timestamp);
+        return [
+          date.getUTCFullYear(),
+          String(date.getUTCMonth() + 1).padStart(2, '0'),
+          String(date.getUTCDate()).padStart(2, '0'),
+        ].join('-');
+      }
+    }
+  }
+
+  return null;
+}
+
 function readLineItem(item, key) {
   const field = item?.valueObject?.[key];
   if (!field) return null;
@@ -64,7 +102,7 @@ function normalizeInvoiceResult(result) {
 
   return {
     invoiceNumber: readField(fields, 'InvoiceId'),
-    invoiceDate: readField(fields, 'InvoiceDate'),
+    invoiceDate: normalizeInvoiceDate(fields.InvoiceDate),
     buyerName: readField(fields, 'CustomerName'),
     supplierName: readField(fields, 'VendorName'),
     // A single invoice may contain many materials. Never represent only its first item.
