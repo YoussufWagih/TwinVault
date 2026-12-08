@@ -23,7 +23,7 @@ const createInvoiceSchema = z.object({
   ocrNotes: z.string().max(10000).optional().nullable(),
   lineItems: z.array(z.object({
     description: z.string().max(500).nullable().optional(),
-    quantity: z.number().finite().nullable().optional(),
+    quantity: z.number().finite().nonnegative().nullable().optional(),
     unitPrice: z.number().finite().nonnegative().nullable().optional(),
     amount: z.number().finite().nonnegative().nullable().optional(),
   })).max(100).optional(),
@@ -107,6 +107,13 @@ router.post('/', async (req, res, next) => {
     if (error) throw error;
     return res.status(201).json({ invoice: data });
   } catch (error) {
+    // The invoice number is unique within each organization. Return a clear,
+    // non-sensitive conflict instead of an opaque server error.
+    if (error?.code === '23505') {
+      return res.status(409).json({
+        error: 'An invoice with this invoice number already exists in this workspace.',
+      });
+    }
     return next(error);
   }
 });
