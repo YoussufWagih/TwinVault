@@ -135,6 +135,8 @@ create table public.stock_movements (
 );
 create index stock_movements_balance_idx
   on public.stock_movements(organization_id, item_id, location_id, created_at);
+create index stock_movements_org_created_at_idx
+  on public.stock_movements(organization_id, created_at desc);
 
 -- Keep update timestamps consistent with the existing organization/invoice pattern.
 create trigger business_partners_set_updated_at
