@@ -136,6 +136,18 @@ const INITIAL_PUBLIC_FIRMS = [
 ];
 
 // ============================================================================
+function calculateCompleteLineItemsTotal(items) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const amounts = items.map((item) => {
+    const rawAmount = String(item.amount ?? '').trim();
+    if (!rawAmount) return null;
+    const amount = Number(rawAmount);
+    return Number.isFinite(amount) && amount >= 0 ? amount : null;
+  });
+  if (amounts.some((amount) => amount == null)) return null;
+  return Number(amounts.reduce((sum, amount) => sum + amount, 0).toFixed(2));
+}
+
 // 3. MAIN APPLICATION COMPONENT
 // ============================================================================
 
@@ -1452,7 +1464,29 @@ setOrganizationError('');
                               min="0"
                               step="any"
                               value={item[key]}
-                              onChange={(event) => setInvoiceForm((current) => ({ ...current, lineItems: current.lineItems.map((line, lineIndex) => lineIndex === index ? { ...line, [key]: event.target.value } : line) }))}
+                              onChange={(event) => setInvoiceForm((current) => {
+                                const lineItems = current.lineItems.map((line, lineIndex) => {
+                                  if (lineIndex !== index) return line;
+                                  const updated = { ...line, [key]: event.target.value };
+                                  if (key === 'quantity' || key === 'unitPrice') {
+                                    const quantity = String(updated.quantity ?? '').trim();
+                                    const unitPrice = String(updated.unitPrice ?? '').trim();
+                                    const quantityValue = Number(quantity);
+                                    const unitPriceValue = Number(unitPrice);
+                                    updated.amount = quantity && unitPrice &&
+                                      Number.isFinite(quantityValue) && Number.isFinite(unitPriceValue)
+                                      ? String(Number((quantityValue * unitPriceValue).toFixed(2)))
+                                      : '';
+                                  }
+                                  return updated;
+                                });
+                                const total = calculateCompleteLineItemsTotal(lineItems);
+                                return {
+                                  ...current,
+                                  lineItems,
+                                  ...(total == null ? {} : { netSpend: String(total) }),
+                                };
+                              })}
                               className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
                             />
                           </div>
@@ -1463,7 +1497,13 @@ setOrganizationError('');
                             onClick={() => setInvoiceForm((current) => {
                               const lineItems = current.lineItems.filter((_, lineIndex) => lineIndex !== index);
                               const materials = [...new Set(lineItems.map((line) => line.description.trim()).filter(Boolean))];
-                              return { ...current, lineItems, material: materials.join(', ') };
+                              const total = calculateCompleteLineItemsTotal(lineItems);
+                              return {
+                                ...current,
+                                lineItems,
+                                material: materials.join(', '),
+                                ...(total == null ? {} : { netSpend: String(total) }),
+                              };
                             })}
                             aria-label={t('Remove line item', 'حذف البند')}
                             className="w-full rounded-lg border border-rose-900/70 px-2 py-2 text-xs text-rose-300 hover:bg-rose-950/40"
