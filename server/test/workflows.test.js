@@ -1,0 +1,117 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+
+// Exercise real migrations in a disposable PostgreSQL database. Only the pieces
+// normally supplied by the Supabase Auth and Storage services are fixtures.
+const db = new PGlite({ extensions: { pgcrypto } });
+const owner = '00000000-0000-4000-8000-000000000001';
+const employee = '00000000-0000-4000-8000-000000000002';
+const scalar = async (sql, ...args) => Object.values((await db.query(sql, args)).rows[0])[0];
+const signIn = user => scalar("select set_config('request.jwt.claim.sub', $1, false)", user);
+let org;
+
+before(async () => {
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create schema auth;
+    create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz);
+    create function auth.uid() returns uuid language sql as
+      $$select current_setting('request.jwt.claim.sub', true)::uuid$$;
+    grant usage on schema auth to authenticated;
+    create schema storage;
+    create table storage.buckets (id text primary key, name text, public boolean,
+      file_size_limit bigint, allowed_mime_types text[]);
+    create table storage.objects (bucket_id text, name text);
+    create function storage.foldername(text) returns text[] language sql as
+      $$select string_to_array($1, '/')$$;
+  `);
+  const dir = new URL('../../supabase/migrations/', import.meta.url);
+  for (const name of (await readdir(dir)).filter(name => name.endsWith('.sql')).sort()) {
+    try { await db.exec(await readFile(new URL(name, dir), 'utf8')); }
+    catch (error) { throw new Error(name + ': ' + error.message + ' at ' + error.position); }
+  }
+  await db.query("insert into auth.users values ($1,'owner@example.test',now()),($2,'employee@example.test',now())", [owner, employee]);
+  await db.exec('set role authenticated');
+  await signIn(owner);
+  org = await scalar("select public.create_organization_for_current_user('Test workshop')");
+});
+after(() => db.close());
+
+test('workspace creation activates its owner', async () => {
+  assert.equal(await scalar('select role from organization_memberships where organization_id=$1', org), 'owner');
+});
+
+test('saving an invoice links its file and refuses a second link without a partial save', async () => {
+  const doc = await scalar(`insert into documents (organization_id, storage_path, original_filename, content_type, size_bytes)
+    values ($1, 'sample/path.pdf', 'sample.pdf', 'application/pdf', 42) returning id`, org);
+  const save = number => scalar('select id from create_invoice_with_document($1, $2)', JSON.stringify({
+    organization_id: org, invoice_number: number, currency_code: 'EGP', net_spend: 42.55,
+    line_items: [{ description: 'Cotton', amount: 42.55 }],
+  }), doc);
+  const id = await save('ONE');
+  assert.equal(await scalar('select invoice_id from documents where id=$1', doc), id);
+  assert.equal(await scalar('select currency_code from invoices where id=$1', id), 'EGP');
+  await assert.rejects(save('TWO'), /already linked/);
+  assert.equal(await scalar("select count(*)::int from invoices where invoice_number='TWO'"), 0);
+});
+
+test('verified invitee joins, changes roles and can be suspended and restored', async () => {
+  await signIn(owner);
+  const manage = (action, id, role) => scalar('select manage_workspace_team($1,$2,$3,$4,$5)',
+    org, action, id, 'Employee@example.test', role);
+  await manage('invite', null, 'employee');
+  const pending = await scalar("select id from workspace_team($1) where status='pending'", org);
+  await manage('revoke', pending, null);
+  await manage('invite', null, 'employee');
+  await signIn(employee);
+  const invitation = await scalar('select id from my_workspace_invitations()');
+  assert.notEqual(invitation, pending);
+  assert.equal(await scalar('select accept_workspace_invitation($1)', invitation), org);
+  const member = await scalar('select id from organization_memberships where user_id=$1', employee);
+  assert.equal(await scalar('select count(*)::int from my_workspace_invitations()'), 0);
+  await signIn(owner);
+  await manage('role', member, 'manager');
+  assert.equal(await scalar('select role from workspace_team($1) where id=$2', org, member), 'manager');
+  await manage('suspend', member, null);
+  assert.equal(await scalar('select status from workspace_team($1) where id=$2', org, member), 'suspended');
+  await manage('restore', member, null);
+  assert.equal(await scalar('select status from workspace_team($1) where id=$2', org, member), 'active');
+});
+
+test('receipt, transfer, BOM, production and sale reconcile against the stock ledger', async () => {
+  await signIn(owner);
+  const item = type => scalar("insert into inventory_items(organization_id,name,item_type,base_unit) values ($1,$2,$2,'pcs') returning id", org, type);
+  const location = name => scalar('insert into storage_locations(organization_id,name) values ($1,$2) returning id', org, name);
+  const partner = await scalar("insert into business_partners(organization_id,name,partner_type) values ($1,'Supplier','both') returning id", org);
+  const input = await item('raw_material');
+  const output = await item('finished_good');
+  const warehouse = await location('Warehouse');
+  const factory = await location('Factory');
+  const move = async (type, source, destination, itemId, quantity) => {
+    const id = await scalar(`select create_business_transaction($1,$2,current_date,$3,$4,$5,'EGP',null,null,$6)`,
+      org, type, type === 'transfer' ? null : partner, source, destination,
+      JSON.stringify([{ itemId, quantity, unitPrice: 2, lineTotal: quantity * 2 }]));
+    return scalar('select post_business_transaction($1)', id);
+  };
+  const stock = async (itemId, where) => Number(await scalar(`select coalesce(sum(quantity_on_hand),0)
+    from inventory_stock_balances where organization_id=$1 and item_id=$2 and location_id=$3`, org, itemId, where));
+  await move('purchase', null, warehouse, input, 10);
+  await move('transfer', warehouse, factory, input, 8);
+  assert.equal(await stock(input, warehouse), 2);
+  assert.equal(await stock(input, factory), 8);
+  assert.equal(await scalar('select save_bill_of_material($1,$2,$3)', org, output,
+    JSON.stringify([{ componentItemId: input, quantityPerUnit: 2 }])), 1);
+  const batch = await scalar(`select create_production_order($1,'ORDER-1',current_date,'B1',$2,$3,$4,3,3,null,$5)`,
+    org, factory, warehouse, output, JSON.stringify([{ itemId: input, quantityConsumed: 6, unitCost: 2 }]));
+  const posted = await scalar('select post_production_order($1)', batch);
+  assert.equal(posted.outputUnitCost, 4);
+  assert.equal(await stock(input, factory), 2);
+  assert.equal(await stock(output, warehouse), 3);
+  await move('sale', warehouse, null, output, 1);
+  await assert.rejects(move('sale', warehouse, null, output, 3), /Insufficient stock/);
+  assert.equal(await stock(output, warehouse), 2);
+});

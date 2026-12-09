@@ -128,16 +128,36 @@ The current branch includes:
 
 These features have not all been independently verified in a production deployment. A successful local build or CI run does not replace live security, usability, and recovery testing.
 
+## Private pilot
+
+Apply both December 10 migrations in order to a dedicated development database
+before testing this build. The API and browser now expect the new invoice fields
+and team functions. See [the pilot checklist](PILOT.md) for release checks.
+
+- Owners and admins invite employees and managers using a verified email address.
+  Invitations appear in TwinVault for seven days. No invitation email is sent.
+  The recipient must sign up or sign in with the same confirmed address.
+- Use **Manage team** to revoke invitations, change employee/manager roles,
+  suspend access or restore it. Members can switch between their workspaces.
+- **Forgot password?** uses Supabase recovery email. Allow the exact app origin
+  with a trailing slash in Supabase Auth redirect URLs and configure email delivery.
+- Invoice entry accepts a three-letter currency code. Totals use two decimal places
+  and are grouped by code. Unknown historical currencies remain unspecified.
+  Search and totals cover loaded pages. Use **Load more invoices** for older records.
+- Select an uploaded document while entering an invoice, or start with **Extract data**.
+  The file is linked atomically when the invoice is saved. If OCR is unavailable,
+  the manual form still works. Verify any differences such as taxes or discounts.
+- Inventory covers receipts, sales, transfers, bills of materials, production
+  orders and location balances. A manager, admin or owner posts stock changes.
+
 ## Known gaps before production
 
-- Employee invitation and onboarding workflow is not implemented.
-- Uploaded source documents are not yet automatically linked to the invoice record created from their OCR extraction.
-- Invoice currency is not yet persisted end-to-end.
-- Invoice listing currently has a limited default result count; pagination is still needed.
-- Line-item quantity, unit-price, amount, and invoice-total recalculation needs further validation.
-- Public Index publication is still prototype/local state, not a live persistent publishing service.
-- Password recovery, production email configuration, production hosting, monitoring, backup/restore testing, and a full security review remain outstanding.
-- Mobile layouts require testing on real devices and different screen sizes.
+- The Public Index is a sample directory with local previews. There is no live publication,
+  quote submission or internship application service.
+- Live Supabase, recovery email, Azure OCR, real-device checks, monitoring and
+  backup restoration still need verification in the target environment.
+- Stock history and recent transactions have display limits. There is no accounting
+  integration, currency conversion or support for three-decimal invoice totals.
 
 **Do not use TwinVault to store real confidential company information until production hosting, access controls, file handling, backup/restore, and security testing have been reviewed and approved.**
 
@@ -147,6 +167,7 @@ These features have not all been independently verified in a production deployme
 npm run lint       # frontend lint
 npm run build      # production frontend build
 npm run api:check  # API syntax check
+npm test --prefix server  # includes disposable PostgreSQL business workflow tests
 npm run dev        # frontend development server
 npm run api:dev    # API development server
 ```

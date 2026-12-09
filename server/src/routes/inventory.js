@@ -1,3 +1,4 @@
+import { lineAmount } from '../../../shared/invoice.js';
 import { Router } from 'express';
 import { z } from 'zod';
 
@@ -198,7 +199,7 @@ router.post('/transactions', async (req, res, next) => {
       input_notes: input.notes ?? null,
       input_lines: input.lines.map((line) => ({
         itemId: line.itemId, quantity: line.quantity, unitPrice: line.unitPrice ?? null,
-        lineTotal: line.lineTotal ?? null, notes: line.notes ?? null,
+        lineTotal: lineAmount(line.quantity, line.unitPrice), notes: line.notes ?? null,
       })),
     });
     if (error) {
@@ -346,11 +347,19 @@ router.get('/stock', async (req, res, next) => {
   const parsed = organizationIdSchema.safeParse(req.query.organizationId);
   if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
   try {
-    const { data, error } = await req.supabase.from('inventory_stock_balances')
-      .select('item_id,location_id,quantity_on_hand')
-      .eq('organization_id', parsed.data)
-      .limit(10000);
-    if (error) throw error;
+    // Supabase caps result sets. Fetch in a stable order until the last page.
+    const data = [];
+    const size = 500;
+    for (;;) {
+      const { data: page, error } = await req.supabase.from('inventory_stock_balances')
+        .select('item_id,location_id,quantity_on_hand')
+        .eq('organization_id', parsed.data)
+        .order('item_id').order('location_id')
+        .range(data.length, data.length + size - 1);
+      if (error) throw error;
+      data.push(...(page ?? []));
+      if (!page || page.length < size) break;
+    }
     return res.json({
       balances: (data ?? []).map((row) => ({
         itemId: row.item_id,

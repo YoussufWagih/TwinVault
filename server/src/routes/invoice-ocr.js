@@ -1,3 +1,4 @@
+import { lineAmount, lineTotal } from '../../../shared/invoice.js';
 import { Router } from 'express';
 import { z } from 'zod';
 
@@ -80,7 +81,7 @@ function normalizeInvoiceResult(result) {
     const unitPrice = readLineItem(item, 'UnitPrice');
     const detectedAmount = readLineItem(item, 'Amount');
     const calculatedAmount = typeof quantity === 'number' && typeof unitPrice === 'number'
-      ? quantity * unitPrice
+      ? lineAmount(quantity, unitPrice)
       : null;
 
     return {
@@ -99,7 +100,7 @@ function normalizeInvoiceResult(result) {
     (item) => typeof item.amount === 'number' && Number.isFinite(item.amount)
   );
   const calculatedTotal = canCalculateTotal
-    ? lineItems.reduce((sum, item) => sum + item.amount, 0)
+    ? lineTotal(lineItems)
     : null;
 
   return {
