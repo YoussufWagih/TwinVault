@@ -1,3 +1,5 @@
+import WorkspaceTeam from './components/WorkspaceTeam';
+import { lineAmount, lineTotal, spendByCurrency, localDate } from '../shared/invoice.js';
 import React, { useState, useMemo, useEffect } from 'react';
 import { isSupabaseConfigured, supabaseAuth, createUserStorageClient } from './lib/supabase';
 import { apiRequest } from './lib/api';
@@ -137,25 +139,48 @@ const INITIAL_PUBLIC_FIRMS = [
 ];
 
 // ============================================================================
-function calculateCompleteLineItemsTotal(items) {
-  if (!Array.isArray(items) || items.length === 0) return null;
-  const amounts = items.map((item) => {
-    const rawAmount = String(item.amount ?? '').trim();
-    if (!rawAmount) return null;
-    const amount = Number(rawAmount);
-    return Number.isFinite(amount) && amount >= 0 ? amount : null;
-  });
-  if (amounts.some((amount) => amount == null)) return null;
-  return Number(amounts.reduce((sum, amount) => sum + amount, 0).toFixed(2));
+function blankInvoice() {
+  return {
+    currencyCode: '', sourceDocumentId: null,
+    invoiceNumber: '',
+    invoiceDate: '',
+    buyerName: '',
+    supplierName: '',
+    factoryName: '',
+    factoryRegion: '',
+    material: '',
+    sku: '',
+    unitCost: '',
+    netSpend: '',
+    marginPercent: '',
+    industry: '',
+    capacity: '',
+    ocrNotes: '',
+    lineItems: [],
+  };
 }
 
 // 3. MAIN APPLICATION COMPONENT
 // ============================================================================
 
+// Remount the private workspace on identity or company changes. Discard all
+// drafts, previews and pending request callbacks from the previous workspace.
 export default function App() {
+  const [scope, setScope] = useState({ version: 0, id: '' });
+  const [language, setLanguage] = useState('en');
+  const selectWorkspace = React.useCallback(id => {
+    setScope(previous => ({ version: previous.version + 1, id }));
+  }, []);
+  return <Workspace key={scope.version} initialId={scope.id} selectWorkspace={selectWorkspace}
+    language={language} setLanguage={setLanguage} />;
+}
+
+function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
+  const [activeApp, setActiveApp] = useState('vault');
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(() => Boolean(isSupabaseConfigured && supabaseAuth));
   const [authMode, setAuthMode] = useState('signin');
+  const recovering = authMode === 'forgot' || authMode === 'update';
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -164,7 +189,7 @@ export default function App() {
     // Organization workspace state
   const [organizations, setOrganizations] = useState([]);
   const [selectedOrganizationId, setSelectedOrganizationId] = useState('');
-  const [organizationLoading, setOrganizationLoading] = useState(false);
+  const [organizationLoading, setOrganizationLoading] = useState(true);
   const [organizationBusy, setOrganizationBusy] = useState(false);
   const [organizationName, setOrganizationName] = useState('');
   const [organizationError, setOrganizationError] = useState('');
@@ -177,14 +202,27 @@ export default function App() {
     }
 
     let mounted = true;
+    let userId = null;
     supabaseAuth.auth.getSession().then(({ data, error }) => {
       if (!mounted) return;
       if (error) setAuthError(error.message);
+      userId = data?.session?.user?.id ?? null;
       setSession(data?.session ?? null);
       setAuthLoading(false);
     });
 
     const { data: authListener } = supabaseAuth.auth.onAuthStateChange((_event, nextSession) => {
+      if (!mounted) return;
+      if (_event === 'SIGNED_OUT' || (userId && nextSession?.user?.id !== userId)) {
+        selectWorkspace('');
+        return;
+      }
+      if (_event === 'PASSWORD_RECOVERY') {
+        setAuthMode('update');
+        setAuthPassword('');
+        setActiveApp('vault');
+      }
+      userId = nextSession?.user?.id ?? null;
       setSession(nextSession);
       setAuthError('');
     });
@@ -193,7 +231,7 @@ export default function App() {
       mounted = false;
       authListener.subscription.unsubscribe();
     };
-  }, []);
+  }, [selectWorkspace]);
 
   useEffect(() => {
   let cancelled = false;
@@ -223,11 +261,11 @@ export default function App() {
 
       setSelectedOrganizationId((current) => {
         const stillAvailable = memberships.some(
-          (membership) => membership.organizations?.id === current
+          (membership) => membership.organizations?.id === (current || initialId)
         );
 
         return stillAvailable
-          ? current
+          ? current || initialId
           : memberships[0]?.organizations?.id || '';
       });
     } catch (error) {
@@ -244,7 +282,7 @@ export default function App() {
   return () => {
     cancelled = true;
   };
-}, [session?.access_token, organizationReloadKey]);
+}, [session?.access_token, organizationReloadKey, initialId]);
 
   const handleAuthSubmit = async (event) => {
     event.preventDefault();
@@ -254,7 +292,19 @@ export default function App() {
     setAuthNotice('');
 
     try {
-      if (authMode === 'signup') {
+      if (authMode === 'forgot') {
+        const { error } = await supabaseAuth.auth.resetPasswordForEmail(authEmail.trim(), {
+          redirectTo: window.location.origin + '/',
+        });
+        if (error) throw error;
+        setAuthNotice(t('If the account exists, check your email for a reset link.', 'إذا كان الحساب موجوداً، راجع بريدك للحصول على رابط إعادة التعيين.'));
+        setAuthMode('signin');
+      } else if (authMode === 'update') {
+        const { error } = await supabaseAuth.auth.updateUser({ password: authPassword });
+        if (error) throw error;
+        setAuthPassword('');
+        setAuthMode('signin');
+      } else if (authMode === 'signup') {
         const { data, error } = await supabaseAuth.auth.signUp({
           email: authEmail.trim(),
           password: authPassword,
@@ -279,6 +329,7 @@ export default function App() {
     } catch (error) {
       setAuthError(error.message || (isArabic ? 'تعذر تسجيل الدخول.' : 'Authentication failed.'));
     } finally {
+      setAuthPassword('');
       setAuthBusy(false);
     }
   };
@@ -328,9 +379,6 @@ setOrganizationError('');
     }
   };
 
-  // Top-level app switcher: 'vault' (APP 1) or 'public' (APP 2)
-  const [activeApp, setActiveApp] = useState('vault');
-  const [language, setLanguage] = useState('en');
   const [isDarkMode, setIsDarkMode] = useState(() => {
     try {
       const savedTheme = window.localStorage.getItem('twinvault-theme');
@@ -355,7 +403,7 @@ setOrganizationError('');
   const [invoiceLoadError, setInvoiceLoadError] = useState('');
   const [invoiceReloadKey, setInvoiceReloadKey] = useState(0);
   const [vaultQuery, setVaultQuery] = useState('');
-  const [vaultFilter, setVaultFilter] = useState('all'); // all | synced | private | 2026 | 2025
+  const [vaultFilter, setVaultFilter] = useState('all');
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [syncFeedback, setSyncFeedback] = useState(null);
   const [pendingPublish, setPendingPublish] = useState(null);
@@ -373,23 +421,21 @@ setOrganizationError('');
   const [documentDownloadError, setDocumentDownloadError] = useState('');
   const [documentOcrError, setDocumentOcrError] = useState('');
   const [ocrBusyDocumentId, setOcrBusyDocumentId] = useState(null);
-  const [invoiceForm, setInvoiceForm] = useState({
-    invoiceNumber: '',
-    invoiceDate: '',
-    buyerName: '',
-    supplierName: '',
-    factoryName: '',
-    factoryRegion: '',
-    material: '',
-    sku: '',
-    unitCost: '',
-    netSpend: '',
-    marginPercent: '',
-    industry: '',
-    capacity: '',
-    ocrNotes: '',
-    lineItems: [],
-  });
+  const [invoiceForm, setInvoiceForm] = useState(blankInvoice);
+  const [invoiceOffset, setInvoiceOffset] = useState(0);
+  const [moreInvoices, setMoreInvoices] = useState(false);
+  const [confirmedInvoice, setConfirmedInvoice] = useState(null);
+  const confirmed = confirmedInvoice === invoiceForm;
+  const subtotal = lineTotal(invoiceForm.lineItems.map(item => ({
+    ...item, amount: item.amount === '' ? lineAmount(item.quantity, item.unitPrice) : item.amount,
+  })));
+  const hasAdjustment = invoiceForm.lineItems.some(item => {
+    const amount = lineAmount(item.quantity, item.unitPrice);
+    return amount != null && item.amount !== '' && amount !== Number(item.amount);
+  }) || (subtotal != null && invoiceForm.netSpend !== '' && subtotal !== Number(invoiceForm.netSpend));
+  const money = (amount, code, digits = 2) => amount == null ? '—' :
+    [code || t('Unspecified', 'غير محدد'), amount.toLocaleString(isArabic ? 'ar-EG' : 'en-US',
+      { minimumFractionDigits: 2, maximumFractionDigits: digits })].join(' ');
 
   // APP 2: Public Index State
   const [publicFirms, setPublicFirms] = useState(INITIAL_PUBLIC_FIRMS);
@@ -414,12 +460,15 @@ setOrganizationError('');
 
       setInvoiceLoading(true);
       setInvoiceLoadError('');
-      setPrivateRecords([]);
+      if (invoiceOffset === 0) {
+        setPrivateRecords([]);
+        setMoreInvoices(false);
+      }
       setSelectedRecord(null);
 
       try {
         const result = await apiRequest(
-          `/api/v1/invoices?organizationId=${encodeURIComponent(selectedOrganizationId)}`,
+          `/api/v1/invoices?offset=${invoiceOffset}&organizationId=${encodeURIComponent(selectedOrganizationId)}`,
           { accessToken: session.access_token }
         );
 
@@ -433,19 +482,21 @@ setOrganizationError('');
             date,
             year: date ? date.slice(0, 4) : '',
             buyer: row.buyer_name || '',
-            factory: row.factory_name || row.supplier_name || '',
+            factory: row.factory_name || '',
             factoryRegion: row.factory_region || '',
             material: row.material || '',
             sku: row.sku || '',
             unitCost: row.unit_cost == null ? null : Number(row.unit_cost),
-            netSpend: Number(row.net_spend ?? 0),
-            margin: Number(row.margin_percent ?? 0),
+            netSpend: row.net_spend == null ? null : Number(row.net_spend),
+            currencyCode: row.currency_code,
+            documents: row.documents || [],
+            margin: row.margin_percent == null ? null : Number(row.margin_percent),
             capacity: row.capacity || '',
             tags: row.private_tags || [],
             ocrNotes: row.ocr_notes || '',
             lineItems: Array.isArray(row.line_items) ? row.line_items : [],
-            firmName: row.supplier_name || row.factory_name || '',
-            firmLocation: row.factory_region || '',
+            firmName: row.supplier_name || '',
+            firmLocation: '',
             industry: row.industry || '',
             certifications: row.certifications || [],
             internships: row.internships || [],
@@ -455,7 +506,13 @@ setOrganizationError('');
           };
         });
 
-        setPrivateRecords(records);
+        setPrivateRecords(previous => {
+          if (!invoiceOffset) return records;
+          const merged = new Map(previous.map(record => [record.dbId, record]));
+          for (const record of records) merged.set(record.dbId, record);
+          return [...merged.values()];
+        });
+        setMoreInvoices(Boolean(result.hasMore));
       } catch (error) {
         if (!cancelled) {
           setInvoiceLoadError(error.message || 'Could not load private invoices.');
@@ -470,7 +527,7 @@ setOrganizationError('');
     return () => {
       cancelled = true;
     };
-  }, [session?.access_token, selectedOrganizationId, invoiceReloadKey]);
+  }, [session?.access_token, selectedOrganizationId, invoiceReloadKey, invoiceOffset]);
 
   useEffect(() => {
     let cancelled = false;
@@ -601,25 +658,17 @@ setOrganizationError('');
         unitPrice: item.unitPrice == null ? '' : String(item.unitPrice),
         amount: item.amount == null ? '' : String(item.amount),
       }));
-      const toNumberOrNull = (value) => {
-        if (value == null || String(value).trim() === '') return null;
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : null;
-      };
-      const itemTotals = extractedLineItems.map((item) => {
-        const detectedAmount = toNumberOrNull(item.amount);
-        if (detectedAmount != null) return detectedAmount;
-        const quantity = toNumberOrNull(item.quantity);
-        const unitPrice = toNumberOrNull(item.unitPrice);
-        return quantity != null && unitPrice != null ? quantity * unitPrice : null;
-      });
-      const calculatedTotal = itemTotals.length > 0 && itemTotals.every((amount) => amount != null)
-        ? itemTotals.reduce((sum, amount) => sum + amount, 0)
-        : null;
+      for (const item of extractedLineItems) {
+        if (item.amount === '') item.amount = String(lineAmount(item.quantity, item.unitPrice) ?? '');
+      }
+      const calculatedTotal = lineTotal(extractedLineItems);
+      setConfirmedInvoice(null);
       const materials = [...new Set(
         extractedLineItems.map((item) => item.description.trim()).filter(Boolean)
       )];
       setInvoiceForm({
+        sourceDocumentId: documentId,
+        currencyCode: String(extracted.currencyCode || '').trim().toUpperCase(),
         invoiceNumber: extracted.invoiceNumber || '',
         invoiceDate: extracted.invoiceDate || '',
         buyerName: extracted.buyerName || '',
@@ -666,6 +715,9 @@ setOrganizationError('');
         method: 'POST',
         body: {
           organizationId: selectedOrganizationId,
+          currencyCode: invoiceForm.currencyCode.trim().toUpperCase() || null,
+          sourceDocumentId: invoiceForm.sourceDocumentId,
+          confirmAdjustedTotal: hasAdjustment && confirmed,
           invoiceNumber: invoiceForm.invoiceNumber.trim(),
           invoiceDate: invoiceForm.invoiceDate || null,
           buyerName: invoiceForm.buyerName.trim() || null,
@@ -690,23 +742,11 @@ setOrganizationError('');
       });
 
       if (!result.invoice) throw new Error('The invoice was not returned by the server.');
-      setInvoiceForm({
-        invoiceNumber: '',
-        invoiceDate: '',
-        buyerName: '',
-        supplierName: '',
-        factoryName: '',
-        factoryRegion: '',
-        material: '',
-        sku: '',
-        unitCost: '',
-        netSpend: '',
-        marginPercent: '',
-        industry: '',
-        capacity: '',
-        ocrNotes: '',
-        lineItems: [],
-      });
+      setInvoiceForm(blankInvoice());
+      setInvoiceOffset(0);
+      setVaultQuery('');
+      setVaultFilter('all');
+      if (invoiceForm.sourceDocumentId) setDocumentReloadKey(key => key + 1);
       setShowInvoiceForm(false);
       setInvoiceReloadKey((key) => key + 1);
     } catch (error) {
@@ -723,8 +763,7 @@ setOrganizationError('');
     return privateRecords.filter((rec) => {
       if (vaultFilter === 'synced' && !rec.syncedToPublic) return false;
       if (vaultFilter === 'private' && rec.syncedToPublic) return false;
-      if (vaultFilter === '2026' && rec.year !== '2026') return false;
-      if (vaultFilter === '2025' && rec.year !== '2025') return false;
+      if (/^[0-9]{4}$/.test(vaultFilter) && rec.year !== vaultFilter) return false;
 
       const searchable = [
         rec.id,
@@ -743,8 +782,8 @@ setOrganizationError('');
   }, [privateRecords, vaultQuery, vaultFilter]);
 
   const vaultKPIs = useMemo(() => {
-    const totalSpend = privateRecords.reduce((sum, r) => sum + r.netSpend, 0);
-    const uniqueFactories = new Set(privateRecords.map((r) => r.factory)).size;
+    const totalSpend = spendByCurrency(privateRecords);
+    const uniqueFactories = new Set(privateRecords.map((r) => r.factory).filter(Boolean)).size;
     const syncedCount = privateRecords.filter((r) => r.syncedToPublic).length;
     return {
       totalRecords: privateRecords.length,
@@ -758,22 +797,19 @@ setOrganizationError('');
   // APP 1 -> APP 2: Explicitly approved, allowlisted publication
   // --------------------------------------------------------------------------
   const handleSyncToPublic = (record) => {
-    if (!record) return;
+    if (!record?.firmName) return;
 
     // Only these explicitly selected fields may cross the private/public boundary.
     // Never copy tags, OCR notes, buyer, factory, SKU, prices, spend, or margin.
-    const lineItemMaterials = Array.from(new Set(
-      (record.lineItems || []).map((item) => item.description?.trim()).filter(Boolean)
-    ));
     const approvedProfile = {
       firmName: record.firmName,
       location: record.firmLocation,
       industry: record.industry,
-      materials: lineItemMaterials.length ? lineItemMaterials : (record.material ? [record.material] : []),
+      materials: record.material ? [record.material] : [],
       monthlyCapacity: record.capacity,
       certifications: [...(record.certifications || [])],
       openInternships: [...(record.internships || [])],
-      approvalDate: record.date,
+      approvalDate: localDate(),
       arabicKeywords: ''
     };
 
@@ -870,7 +906,7 @@ setOrganizationError('');
   // ============================================================================
   // 4. RENDER
   // ============================================================================
-  if (activeApp === 'vault' && (!session || authLoading)) {
+  if (authMode === 'update' || (activeApp === 'vault' && (!session || authLoading))) {
     const authDark = isDarkMode;
     return (
       <div lang={language} dir={isArabic ? 'rtl' : 'ltr'} className={`min-h-screen flex items-center justify-center px-4 py-10 ${authDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
@@ -893,19 +929,28 @@ setOrganizationError('');
           ) : (
             <>
               <div className="mb-6">
-                <h1 className="text-2xl font-bold">{authMode === 'signin' ? t('Welcome back', 'مرحباً بعودتك') : t('Create your account', 'أنشئ حسابك')}</h1>
-                <p className={`text-sm mt-2 ${authDark ? 'text-slate-400' : 'text-slate-500'}`}>{authMode === 'signin' ? t('Sign in to access your company’s private records.', 'سجّل الدخول للوصول إلى سجلات شركتك الخاصة.') : t('Create a TwinVault login. Your company workspace will be set up separately.', 'أنشئ حساب TwinVault. سيتم إعداد مساحة عمل شركتك في خطوة منفصلة.')}</p>
+                <h1 className="text-2xl font-bold">{authMode === 'forgot' ? t('Reset your password', 'إعادة تعيين كلمة المرور') :
+                  authMode === 'update' ? t('Choose a new password', 'اختر كلمة مرور جديدة') :
+                  authMode === 'signin' ? t('Welcome back', 'مرحباً بعودتك') : t('Create your account', 'أنشئ حسابك')}</h1>
+                <p className={`text-sm mt-2 ${authDark ? 'text-slate-400' : 'text-slate-500'}`}>{recovering ? t('Use your verified company account.', 'استخدم حساب الشركة المؤكد.') : authMode === 'signin' ? t('Sign in to access your company’s private records.', 'سجّل الدخول للوصول إلى سجلات شركتك الخاصة.') : t('Create a TwinVault login. Your company workspace will be set up separately.', 'أنشئ حساب TwinVault. سيتم إعداد مساحة عمل شركتك في خطوة منفصلة.')}</p>
               </div>
               <form onSubmit={handleAuthSubmit} className="space-y-4">
-                <div><label htmlFor="tv-auth-email" className={`block text-xs font-semibold mb-2 ${authDark ? 'text-slate-300' : 'text-slate-700'}`}>{t('Email address', 'البريد الإلكتروني')}</label><input id="tv-auth-email" type="email" autoComplete="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm outline-none focus:border-indigo-500 ${authDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`} placeholder="name@company.com" /></div>
-                <div><label htmlFor="tv-auth-password" className={`block text-xs font-semibold mb-2 ${authDark ? 'text-slate-300' : 'text-slate-700'}`}>{t('Password', 'كلمة المرور')}</label><input id="tv-auth-password" type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm outline-none focus:border-indigo-500 ${authDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`} placeholder={t('At least 8 characters', '٨ أحرف على الأقل')} /></div>
+                {authMode !== 'update' && <div><label htmlFor="tv-auth-email" className={`block text-xs font-semibold mb-2 ${authDark ? 'text-slate-300' : 'text-slate-700'}`}>{t('Email address', 'البريد الإلكتروني')}</label><input id="tv-auth-email" type="email" autoComplete="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm outline-none focus:border-indigo-500 ${authDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`} placeholder="name@company.com" /></div>}
+                {authMode !== 'forgot' && <div><label htmlFor="tv-auth-password" className={`block text-xs font-semibold mb-2 ${authDark ? 'text-slate-300' : 'text-slate-700'}`}>{t('Password', 'كلمة المرور')}</label><input id="tv-auth-password" type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} className={`w-full rounded-xl border px-4 py-3 text-sm outline-none focus:border-indigo-500 ${authDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`} placeholder={t('At least 8 characters', '٨ أحرف على الأقل')} /></div>}
                 {authError && <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{authError}</div>}
                 {authNotice && <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">{authNotice}</div>}
-                <button type="submit" disabled={authBusy} className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-3 text-sm font-bold text-white transition-colors">{authBusy && <Loader2 className="w-4 h-4 animate-spin" />}{authMode === 'signin' ? t('Sign in', 'تسجيل الدخول') : t('Create account', 'إنشاء حساب')}</button>
+                <button type="submit" disabled={authBusy} className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-3 text-sm font-bold text-white transition-colors">{authBusy && <Loader2 className="w-4 h-4 animate-spin" />}{authMode === 'forgot' ? t('Email reset link', 'إرسال رابط إعادة التعيين') :
+                  authMode === 'update' ? t('Save password', 'حفظ كلمة المرور') :
+                  authMode === 'signin' ? t('Sign in', 'تسجيل الدخول') : t('Create account', 'إنشاء حساب')}</button>
               </form>
               <div className={`text-center text-sm mt-6 ${authDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                {authMode === 'signin' && <button type="button" className="mb-4 block w-full font-semibold text-indigo-400"
+                  onClick={() => { setAuthPassword(''); setAuthError(''); setAuthNotice(''); setAuthMode('forgot'); }}>
+                  {t('Forgot password?', 'نسيت كلمة المرور؟')}
+                </button>}
+                {authMode === 'update' ? <button type="button" onClick={handleSignOut}>{t('Cancel and sign out', 'إلغاء وتسجيل الخروج')}</button> : <>
                 {authMode === 'signin' ? t('New to TwinVault?', 'ليس لديك حساب؟') : t('Already have an account?', 'لديك حساب بالفعل؟')}
-                <button type="button" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setAuthError(''); setAuthNotice(''); }} className="ms-2 font-semibold text-indigo-400 hover:text-indigo-300">{authMode === 'signin' ? t('Create account', 'إنشاء حساب') : t('Sign in', 'تسجيل الدخول')}</button>
+                <button type="button" onClick={() => { setAuthPassword(''); setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setAuthError(''); setAuthNotice(''); }} className="ms-2 font-semibold text-indigo-400 hover:text-indigo-300">{authMode === 'signin' ? t('Create account', 'إنشاء حساب') : t('Sign in', 'تسجيل الدخول')}</button></>}
               </div>
             </>
           )}
@@ -925,7 +970,7 @@ setOrganizationError('');
     <div lang={language} dir={isArabic ? 'rtl' : 'ltr'} className={`min-h-screen transition-colors duration-300 ${activeApp === 'vault' ? (isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900') : 'bg-slate-50 text-slate-900'} ${isDarkMode && activeApp === 'public' ? 'tv-dark-mode' : ''} ${!isDarkMode && activeApp === 'vault' ? 'tv-vault-light' : ''}`}>
       
       {/* TOP-LEVEL TWO-APP SWITCHER */}
-      <header className={`sticky top-0 z-40 border-b backdrop-blur-md ${activeApp === 'vault' ? (isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-slate-200') : 'bg-white/90 border-slate-200'}`}>
+      <header className={`sm:sticky top-0 z-40 border-b backdrop-blur-md ${activeApp === 'vault' ? (isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-slate-200') : 'bg-white/90 border-slate-200'}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
           
           {/* Brand Logo */}
@@ -937,11 +982,11 @@ setOrganizationError('');
               <div className="flex items-center gap-2">
                 <span className="font-bold text-lg tracking-tight">TwinVault</span>
                 <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${activeApp === 'vault' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}`}>
-                  {t('Dual-App Prototype', 'نموذج بتطبيقين')}
+                  {activeApp === 'vault' ? t('Private', 'خاص') : t('Sample directory', 'دليل تجريبي')}
                 </span>
               </div>
-              <p className={`text-xs ${activeApp === 'vault' ? 'text-slate-400' : 'text-slate-500'}`}>
-                {t('Private Financials Never Leave APP 1', 'البيانات المالية الخاصة لا تغادر التطبيق الأول')}
+              <p className={`hidden lg:block text-xs ${activeApp === 'vault' ? 'text-slate-400' : 'text-slate-500'}`}>
+                {activeApp === 'vault' ? t('Company workspace', 'مساحة عمل الشركة') : t('Supplier discovery', 'البحث عن الموردين')}
               </p>
             </div>
           </div>
@@ -956,14 +1001,14 @@ setOrganizationError('');
             className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${activeApp === 'vault' && isDarkMode ? 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'} ${isDarkMode && activeApp === 'public' ? 'tv-theme-control-active' : ''}`}
           >
             {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            <span>{isDarkMode ? t('Light mode', 'الوضع الفاتح') : t('Dark mode', 'الوضع الداكن')}</span>
+            <span className="hidden lg:inline">{isDarkMode ? t('Light mode', 'الوضع الفاتح') : t('Dark mode', 'الوضع الداكن')}</span>
           </button>
           <div className={`flex items-center p-1 rounded-lg border text-xs font-semibold ${activeApp === 'vault' && isDarkMode ? 'border-slate-700 bg-slate-950' : 'border-slate-200 bg-slate-100'}`} aria-label="Language selector">
             <button type="button" onClick={() => setLanguage('en')} aria-pressed={!isArabic} className={`px-3 py-1.5 rounded-md transition-colors ${!isArabic ? (activeApp === 'vault' ? 'bg-slate-700 text-white' : 'bg-white text-slate-900 shadow-sm') : 'text-slate-400'}`}>EN</button>
             <button type="button" onClick={() => setLanguage('ar')} aria-pressed={isArabic} className={`px-3 py-1.5 rounded-md transition-colors ${isArabic ? (activeApp === 'vault' ? 'bg-slate-700 text-white' : 'bg-white text-slate-900 shadow-sm') : 'text-slate-400'}`}>عربي</button>
           </div>
           {/* Two-App Switcher Pills */}
-          <div className={`flex items-center p-1 rounded-xl border ${activeApp === 'vault' && isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+          <div className={`order-last sm:order-none flex items-center p-1 rounded-xl border ${activeApp === 'vault' && isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
             <button
               onClick={() => setActiveApp('vault')}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
@@ -973,7 +1018,7 @@ setOrganizationError('');
               }`}
             >
               <Lock className="w-4 h-4" />
-              <span>{t('APP 1: Internal Vault', 'التطبيق ١: الخزنة الداخلية')}</span>
+              <span>{t('Internal Vault', 'الخزنة الداخلية')}</span>
             </button>
             <button
               onClick={() => setActiveApp('public')}
@@ -984,7 +1029,7 @@ setOrganizationError('');
               }`}
             >
               <Globe className="w-4 h-4" />
-              <span>{t('APP 2: Public Index', 'التطبيق ٢: الدليل العام')}</span>
+              <span>{t('Public Index', 'الدليل العام')}</span>
             </button>
           </div>
           {session && activeApp === 'vault' && (
@@ -1002,6 +1047,11 @@ setOrganizationError('');
       {activeApp === 'vault' && (
   <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
+    {!organizationLoading && !organizationLoadError && session?.access_token && (
+      <WorkspaceTeam workspaceId={selectedOrganizationId} accessToken={session.access_token}
+        memberships={organizations} t={t} onSelect={selectWorkspace}
+        locked={Boolean(ocrBusyDocumentId || invoiceSaving || documentUploadBusy || organizationBusy)} />
+    )}
     {organizationLoading ? (
       <section className="min-h-[50vh] flex flex-col items-center justify-center text-center">
         <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mb-4" />
@@ -1102,7 +1152,7 @@ setOrganizationError('');
 
               <h1 className="text-2xl font-bold text-white flex items-center gap-2">
                 <ShieldCheck className="w-6 h-6 text-indigo-400" />
-                {t('Single-Tenant Private Archive', 'أرشيف خاص بالشركة')}
+                {t('Private invoice archive', 'أرشيف خاص بالشركة')}
               </h1>
               <p className="text-sm text-slate-400 mt-0.5">
                 {t('Your organization’s private invoice records are loaded from its database.', 'يتم تحميل فواتير مؤسستك الخاصة من قاعدة بياناتها.')}
@@ -1126,10 +1176,8 @@ setOrganizationError('');
                 type="button"
                 onClick={() => {
                   setInvoiceFormError('');
-                  setInvoiceForm((current) => ({
-                    ...current,
-                    invoiceDate: new Date().toISOString().slice(0, 10),
-                  }));
+                  setConfirmedInvoice(null);
+                  setInvoiceForm({ ...blankInvoice(), invoiceDate: localDate() });
                   setShowInvoiceForm(true);
                 }}
                 disabled={!selectedOrganizationId}
@@ -1143,13 +1191,21 @@ setOrganizationError('');
 
           {/* Inventory, purchasing, sales and multi-location stock workspace */}
           {selectedOrganizationId && session?.access_token && (
-            <InventoryWorkspace
+            <InventoryWorkspace key={selectedOrganizationId}
               accessToken={session.access_token}
               organizationId={selectedOrganizationId}
+              canPost={['owner', 'admin', 'manager'].includes(organizations.find(m => m.organizations?.id === selectedOrganizationId)?.role)}
               isArabic={isArabic}
             />
           )}
 
+          {moreInvoices && (
+            <p className="text-sm text-amber-400" role="status">
+              {t('Totals and search cover loaded invoices only.', 'الإجماليات والبحث للفواتير المحملة فقط.')}
+              <button type="button" disabled={invoiceLoading || Boolean(invoiceLoadError)} className="ms-2 underline"
+                onClick={() => setInvoiceOffset(offset => offset + 50)}>{t('Load more invoices', 'تحميل المزيد من الفواتير')}</button>
+            </p>
+          )}
           {/* KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
@@ -1165,7 +1221,10 @@ setOrganizationError('');
                 <span>{t('NET SPEND PROTECTED', 'إجمالي الإنفاق المحمي')}</span>
                 <DollarSign className="w-4 h-4 text-emerald-400" />
               </div>
-              <div className="text-2xl font-bold text-white mt-2">${vaultKPIs.totalSpend.toLocaleString()}</div>
+              <div className="text-lg font-bold text-white mt-2 break-words">
+                {vaultKPIs.totalSpend.length ? vaultKPIs.totalSpend.map(([code, total]) =>
+                  <div key={code} dir="auto">{money(total, code)}</div>) : '—'}
+              </div>
               <div className="text-xs text-emerald-400/80 mt-1">{t('Isolated from public app', 'معزول عن التطبيق العام')}</div>
             </div>
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
@@ -1213,11 +1272,11 @@ setOrganizationError('');
                     <button
                       type="button"
                       onClick={() => handleExtractDocument(doc.id)}
-                      disabled={ocrBusyDocumentId === doc.id}
+                      disabled={Boolean(ocrBusyDocumentId || doc.invoice_id)}
                       className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-3 py-2 text-xs font-semibold text-white"
                     >
                       {ocrBusyDocumentId === doc.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-                      {ocrBusyDocumentId === doc.id ? t('Extracting...', 'جارٍ الاستخراج...') : t('Extract data', 'استخراج البيانات')}
+                      {doc.invoice_id ? t('Linked', 'مرتبط') : ocrBusyDocumentId === doc.id ? t('Extracting...', 'جارٍ الاستخراج...') : t('Extract data', 'استخراج البيانات')}
                     </button>
                     <button
                       type="button"
@@ -1267,8 +1326,8 @@ setOrganizationError('');
                 { key: 'all', label: t('All Records', 'كل السجلات') },
                 { key: 'synced', label: t('Synced to Public', 'تم نشرها للعامة') },
                 { key: 'private', label: t('Private Only', 'خاصة فقط') },
-                { key: '2026', label: '2026' },
-                { key: '2025', label: '2025' }
+                ...[...new Set(privateRecords.map(record => record.year).filter(Boolean))]
+                  .sort().reverse().map(year => ({ key: year, label: year }))
               ].map((chip) => (
                 <button
                   key={chip.key}
@@ -1287,7 +1346,22 @@ setOrganizationError('');
 
           {/* Records Table */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
+            {!invoiceLoading && !invoiceLoadError && filteredPrivateRecords.length > 0 && (
+              <div className="divide-y divide-slate-800 md:hidden">
+                {filteredPrivateRecords.map(rec => (
+                  <button key={rec.dbId} type="button" className="block w-full space-y-1.5 p-4 text-start text-sm"
+                    onClick={() => { setSelectedRecord(rec); setSyncFeedback(null); }}>
+                    <span className="flex justify-between gap-3">
+                      <b className="break-all text-indigo-300">{rec.id}</b>
+                      <b className="shrink-0 text-emerald-400">{money(rec.netSpend, rec.currencyCode)}</b>
+                    </span>
+                    <span className="block truncate text-white">{rec.firmName || rec.factory || rec.material || '—'}</span>
+                    <span className="block text-xs text-slate-400">{rec.date || '—'} · {t('View invoice', 'عرض الفاتورة')}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className={!invoiceLoading && !invoiceLoadError && filteredPrivateRecords.length ? 'hidden md:block overflow-x-auto' : 'overflow-x-auto'}>
               <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400 bg-slate-950/50">
@@ -1342,7 +1416,7 @@ setOrganizationError('');
                         <td className="py-3.5 px-4 text-slate-300 text-xs">{rec.date}</td>
                         <td className="py-3.5 px-4 font-medium text-white">{rec.buyer}</td>
                         <td className="py-3.5 px-4 text-slate-300">
-                          <div>{rec.factory}</div>
+                          <div>{rec.factory || '—'}</div>
                           <div className="text-[11px] text-slate-500">{rec.factoryRegion}</div>
                         </td>
                         <td className="py-3.5 px-4">
@@ -1350,7 +1424,7 @@ setOrganizationError('');
                           <div className="text-[11px] font-mono text-slate-500">{rec.sku}</div>
                         </td>
                         <td className="py-3.5 px-4 font-semibold text-emerald-400">
-                          ${rec.netSpend.toLocaleString()}
+                          {money(rec.netSpend, rec.currencyCode)}
                         </td>
                         <td className="py-3.5 px-4">
                           {rec.syncedToPublic ? (
@@ -1359,13 +1433,13 @@ setOrganizationError('');
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700">
-                              <Lock className="w-3 h-3" /> Private Only
+                              <Lock className="w-3 h-3" /> {t('Private only', 'خاصة فقط')}
                             </span>
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-end">
                           <button className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 text-xs font-medium text-slate-200 transition-colors">
-                            <Eye className="w-3.5 h-3.5" /> Inspect Scan
+                            <Eye className="w-3.5 h-3.5" /> {t('View invoice', 'عرض الفاتورة')}
                           </button>
                         </td>
                       </tr>
@@ -1391,11 +1465,22 @@ setOrganizationError('');
               <button type="button" onClick={() => setShowInvoiceForm(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreateInvoice} className="space-y-5">
-              <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>
+              <label className="block text-xs font-semibold text-slate-300">
+                {t('Source file (optional)', 'الملف الأصلي (اختياري)')}
+                <select className="mt-2 block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm"
+                  value={invoiceForm.sourceDocumentId || ''}
+                  onChange={e => setInvoiceForm({ ...invoiceForm, sourceDocumentId: e.target.value || null })}>
+                  <option value="">{t('No file', 'بدون ملف')}</option>
+                  {documents.filter(doc => !doc.invoice_id).map(doc =>
+                    <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}
+                </select>
+              </label>
+              {invoiceForm.sourceDocumentId && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
                   ['invoiceNumber', 'Invoice number', 'رقم الفاتورة', true],
                   ['invoiceDate', 'Invoice date', 'تاريخ الفاتورة', false, 'date'],
+                  ['currencyCode', 'Currency code (EGP, USD…)', 'رمز العملة مثل EGP أو USD', true],
                   ['buyerName', 'Buyer name', 'اسم المشتري'],
                   ['supplierName', 'Supplier name', 'اسم المورد'],
                   ['factoryName', 'Factory name', 'اسم المصنع'],
@@ -1414,11 +1499,16 @@ setOrganizationError('');
                       id={`invoice-${key}`}
                       type={type || 'text'}
                       required={Boolean(required)}
+                      pattern={key === 'currencyCode' ? '[A-Za-z]{3}' : undefined}
+                      maxLength={key === 'currencyCode' ? 3 : undefined}
                       min={type === 'number' ? '0' : undefined}
                       max={key === 'marginPercent' ? '100' : undefined}
                       step={type === 'number' ? 'any' : undefined}
                       value={invoiceForm[key]}
-                      onChange={(event) => setInvoiceForm((current) => ({ ...current, [key]: event.target.value }))}
+                      onChange={(event) => {
+                        setConfirmedInvoice(null);
+                        setInvoiceForm((current) => ({ ...current, [key]: event.target.value }));
+                      }}
                       className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                     />
                     {key === 'unitCost' && (invoiceForm.lineItems || []).length > 1 && (
@@ -1437,7 +1527,9 @@ setOrganizationError('');
                   </div>
                   <button
                     type="button"
-                    onClick={() => setInvoiceForm((current) => ({ ...current, lineItems: [...(current.lineItems || []), { description: '', quantity: '', unitPrice: '', amount: '' }] }))}
+                    onClick={() => setInvoiceForm((current) => ({ ...current,
+                      netSpend: current.netSpend && Number(current.netSpend) === lineTotal(current.lineItems) ? '' : current.netSpend,
+                      lineItems: [...current.lineItems, { description: '', quantity: '', unitPrice: '', amount: '' }] }))}
                     className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
                   >
                     + {t('Add line item', 'إضافة بند')}
@@ -1454,6 +1546,7 @@ setOrganizationError('');
                           <input
                             type="text"
                             dir="auto"
+                            aria-label={t('Description', 'الوصف')}
                             value={item.description ?? ''}
                             onChange={(event) => setInvoiceForm((current) => {
                               const lineItems = current.lineItems.map((line, lineIndex) => lineIndex === index
@@ -1479,28 +1572,23 @@ setOrganizationError('');
                               type="number"
                               min="0"
                               step="any"
+                              aria-label={t(label, arabicLabel)}
                               value={item[key] ?? ''}
                               onChange={(event) => setInvoiceForm((current) => {
                                 const lineItems = current.lineItems.map((line, lineIndex) => {
                                   if (lineIndex !== index) return line;
                                   const updated = { ...line, [key]: event.target.value };
                                   if (key === 'quantity' || key === 'unitPrice') {
-                                    const quantity = String(updated.quantity ?? '').trim();
-                                    const unitPrice = String(updated.unitPrice ?? '').trim();
-                                    const quantityValue = Number(quantity);
-                                    const unitPriceValue = Number(unitPrice);
-                                    updated.amount = quantity && unitPrice &&
-                                      Number.isFinite(quantityValue) && Number.isFinite(unitPriceValue)
-                                      ? String(Number((quantityValue * unitPriceValue).toFixed(2)))
-                                      : '';
+                                    updated.amount = String(lineAmount(updated.quantity, updated.unitPrice) ?? '');
                                   }
                                   return updated;
                                 });
-                                const total = calculateCompleteLineItemsTotal(lineItems);
+                                const total = lineTotal(lineItems);
                                 return {
                                   ...current,
                                   lineItems,
-                                  ...(total == null ? {} : { netSpend: String(total) }),
+                                  netSpend: current.netSpend !== '' && Number(current.netSpend) !== lineTotal(current.lineItems)
+                                    ? current.netSpend : String(total ?? ''),
                                 };
                               })}
                               className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
@@ -1513,12 +1601,13 @@ setOrganizationError('');
                             onClick={() => setInvoiceForm((current) => {
                               const lineItems = current.lineItems.filter((_, lineIndex) => lineIndex !== index);
                               const materials = [...new Set(lineItems.map((line) => String(line.description ?? '').trim()).filter(Boolean))];
-                              const total = calculateCompleteLineItemsTotal(lineItems);
+                              const total = lineTotal(lineItems);
                               return {
                                 ...current,
                                 lineItems,
                                 material: materials.join(', '),
-                                ...(total == null ? {} : { netSpend: String(total) }),
+                                netSpend: current.netSpend !== '' && Number(current.netSpend) !== lineTotal(current.lineItems)
+                                    ? current.netSpend : String(total ?? ''),
                               };
                             })}
                             aria-label={t('Remove line item', 'حذف البند')}
@@ -1543,6 +1632,17 @@ setOrganizationError('');
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
+              {subtotal != null && <div className="text-sm text-slate-300">
+                {t('Line subtotal', 'مجموع البنود')} · {money(subtotal, invoiceForm.currencyCode.toUpperCase())}
+                <button type="button" className="ms-3 text-indigo-300 underline" onClick={() => {
+                  setConfirmedInvoice(null);
+                  setInvoiceForm({ ...invoiceForm, netSpend: String(subtotal) });
+                }}>{t('Use subtotal', 'استخدم المجموع')}</button>
+              </div>}
+              {hasAdjustment && <label className="flex gap-2 items-start text-sm text-amber-300">
+                <input type="checkbox" required checked={confirmed} onChange={e => setConfirmedInvoice(e.target.checked ? invoiceForm : null)} />
+                {t('I verified the different totals, including any taxes or discounts.', 'راجعت اختلاف الإجماليات بما في ذلك الضرائب أو الخصومات.')}
+              </label>}
               {invoiceFormError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{invoiceFormError}</p>}
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
                 <button type="button" onClick={() => setShowInvoiceForm(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
@@ -1770,17 +1870,17 @@ setOrganizationError('');
       {/* MODAL 1: INSPECT SCAN (SPLIT-SCREEN DATABASE VS PAPER SCAN)          */}
       {/* ==================================================================== */}
       {selectedRecord && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label={selectedRecord.id} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
             
             {/* Modal Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 sticky top-0 bg-slate-900 z-10">
               <div className="flex items-center gap-3">
                 <span className="font-mono text-sm font-bold text-indigo-400">{selectedRecord.id}</span>
-                <span className="text-slate-500">•</span>
-                <span className="text-sm font-semibold text-white">{selectedRecord.buyer}</span>
+                {selectedRecord.date && <span className="text-sm font-semibold text-white">{selectedRecord.date}</span>}
               </div>
               <button
+                aria-label={t('Close invoice', 'إغلاق الفاتورة')}
                 onClick={() => setSelectedRecord(null)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
               >
@@ -1794,35 +1894,39 @@ setOrganizationError('');
               {/* LEFT: Structured Database Record */}
               <div className="space-y-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
-                  <Layers className="w-4 h-4" /> Structured Database Record (Private)
+                  <Layers className="w-4 h-4" /> {t('Private invoice details', 'تفاصيل الفاتورة الخاصة')}
                 </h3>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 text-sm">
+                  <div>
+                    <div className="text-xs text-slate-500">{t('Supplier', 'المورد')}</div>
+                    <div className="font-semibold text-white">{selectedRecord.firmName || '—'}</div>
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <div className="text-xs text-slate-500">{t('Retail Buyer', 'المشتري')}</div>
-                      <div className="font-semibold text-white">{selectedRecord.buyer}</div>
+                      <div className="font-semibold text-white">{selectedRecord.buyer || '—'}</div>
                     </div>
                     <div>
                       <div className="text-xs text-slate-500">{t('Factory (Confidential)', 'المصنع (سري)')}</div>
-                      <div className="font-semibold text-amber-300">{selectedRecord.factory}</div>
+                      <div className="font-semibold text-amber-300">{selectedRecord.factory || '—'}</div>
                     </div>
                     <div>
                       <div className="text-xs text-slate-500">{t('Unit Cost', 'تكلفة الوحدة')}</div>
                       <div className="font-mono text-slate-200">{(selectedRecord.lineItems || []).length > 1
                           ? t('Varies by item', 'يختلف حسب المنتج')
-                          : (selectedRecord.unitCost ?? '—')}</div>
+                          : money(selectedRecord.unitCost, selectedRecord.currencyCode, 4)}</div>
                     </div>
                     <div>
                       <div className="text-xs text-slate-500">{t('Net Spend & Margin', 'صافي الإنفاق وهامش الربح')}</div>
                       <div className="font-semibold text-emerald-400">
-                        ${selectedRecord.netSpend.toLocaleString()} ({selectedRecord.margin})
+                        {money(selectedRecord.netSpend, selectedRecord.currencyCode)}{selectedRecord.margin != null && ' (' + selectedRecord.margin + '%)'}
                       </div>
                     </div>
                   </div>
                   <div className="pt-2 border-t border-slate-800">
                     <div className="text-xs text-slate-500">{t('Material & SKU', 'الخامة ورمز المنتج')}</div>
                     <div className="text-slate-200 font-medium">{selectedRecord.material}</div>
-                    <div className="text-xs font-mono text-slate-400 mt-0.5">{selectedRecord.sku} • Capacity: {selectedRecord.capacity}</div>
+                    <div className="text-xs font-mono text-slate-400 mt-0.5">{[selectedRecord.sku, selectedRecord.capacity].filter(Boolean).join(' · ')}</div>
                   </div>
                   {(selectedRecord.lineItems || []).length > 0 && (
                     <div className="pt-2 border-t border-slate-800">
@@ -1851,7 +1955,7 @@ setOrganizationError('');
                       </div>
                     </div>
                   )}
-                  <div className="pt-2 border-t border-slate-800">
+                  {selectedRecord.tags.length > 0 && <div className="pt-2 border-t border-slate-800">
                     <div className="text-xs text-slate-500 mb-1.5">{t('Bilingual Search Tags', 'وسوم البحث باللغتين')}</div>
                     <div className="flex flex-wrap gap-1.5">
                       {(selectedRecord.tags || []).map((tag, i) => (
@@ -1860,17 +1964,19 @@ setOrganizationError('');
                         </span>
                       ))}
                     </div>
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Sync Redacted Capabilities Action */}
                 <div className="pt-2">
                   <button
+                    disabled={!selectedRecord.firmName}
                     onClick={() => { setPendingPublish(selectedRecord); setSyncFeedback(null); }}
                     className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-colors cursor-pointer"
                   >
                     <ArrowRightLeft className="w-4 h-4" />
-                    <span>{t('Preview Redacted Capabilities for ', 'معاينة القدرات بعد حجب البيانات لـ ')}{t('Public Index', 'الدليل العام')}</span>
+                    <span>{selectedRecord.firmName ? t('Preview supplier profile locally', 'معاينة ملف المورد محلياً') :
+                      t('Supplier name required for preview', 'يلزم اسم المورد للمعاينة')}</span>
                   </button>
                 </div>
 
@@ -1908,26 +2014,20 @@ setOrganizationError('');
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
                   <FileText className="w-4 h-4" /> {t('Original source document', 'المستند الأصلي')}
                 </h3>
-                {documents.some((doc) => doc.invoice_id === selectedRecord.dbId) ? (
-                  <div className="rounded-xl border border-slate-700 bg-slate-950 p-5 space-y-3">
-                    <p className="text-sm text-slate-200">
-                      {documents.find((doc) => doc.invoice_id === selectedRecord.dbId)?.original_filename}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadDocument(documents.find((doc) => doc.invoice_id === selectedRecord.dbId).id)}
-                      className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-semibold text-white"
-                    >
-                      <Download className="w-3.5 h-3.5" /> {t('Download original file', 'تنزيل الملف الأصلي')}
-                    </button>
+                {selectedRecord.documents.length ? (
+                  <div className="space-y-2">
+                    {selectedRecord.documents.map(doc => (
+                      <button key={doc.id} type="button" className="block rounded-xl bg-indigo-600 p-3 text-sm text-white break-all"
+                        onClick={() => handleDownloadDocument(doc.id)}>
+                        {t('Download original', 'تحميل الأصل')} · {doc.original_filename}
+                      </button>
+                    ))}
+                    {documentDownloadError && <p role="alert" className="text-red-300">{documentDownloadError}</p>}
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/70 p-5 space-y-2">
                     <p className="text-sm font-semibold text-slate-200">
                       {t('No original file is linked to this invoice yet.', 'لا يوجد ملف أصلي مرتبط بهذه الفاتورة حتى الآن.')}
-                    </p>
-                    <p className="text-xs leading-relaxed text-slate-400">
-                      {t('Uploaded files remain available in the Private invoice files section. The original scan preview will appear here once document-to-invoice linking is implemented.', 'تظل الملفات المرفوعة متاحة في قسم ملفات الفواتير الخاصة. ستظهر معاينة المستند هنا بعد تنفيذ ربط الملفات بالفواتير.')}
                     </p>
                   </div>
                 )}
@@ -1946,7 +2046,7 @@ setOrganizationError('');
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 id="publish-review-title" className="text-xl font-bold text-white">Review public information</h3>
-                <p className="text-sm text-slate-400 mt-1">Nothing is published until you approve this preview.</p>
+                <p className="text-sm text-slate-400 mt-1">This preview stays in your browser. Public publishing is disabled.</p>
               </div>
               <button type="button" onClick={() => setPendingPublish(null)} aria-label="Close publication review" className="p-2 rounded-lg text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
@@ -1969,7 +2069,7 @@ setOrganizationError('');
             <p className="text-xs text-amber-200">Prototype notice: approving this preview only changes this browser session's local sample directory. Nothing is sent to a public database or published online.</p>
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
               <button type="button" onClick={() => setPendingPublish(null)} className="px-4 py-2.5 rounded-xl border border-slate-600 text-slate-200 hover:bg-slate-800">Cancel</button>
-              <button type="button" onClick={() => handleSyncToPublic(pendingPublish)} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Approve local preview only</button>
+              <button type="button" disabled={!pendingPublish.firmName} onClick={() => handleSyncToPublic(pendingPublish)} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Approve local preview only</button>
             </div>
           </div>
         </div>
@@ -2040,7 +2140,7 @@ setOrganizationError('');
               {/* Interactive Action Buttons */}
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
                 <button
-                  onClick={() => setDossierActionMsg(`Quote request sent to ${selectedFirm.firmName} via TwinVault Brokerage.`)}
+                  onClick={() => setDossierActionMsg(t('Sample profile. No quote request was sent.', 'ملف تجريبي. لم يتم إرسال طلب عرض سعر.'))}
                   className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
@@ -2048,7 +2148,7 @@ setOrganizationError('');
                 </button>
                 {selectedFirm.openInternships.length > 0 && (
                   <button
-                    onClick={() => setDossierActionMsg(`Internship application submitted to ${selectedFirm.firmName} HR.`)}
+                    onClick={() => setDossierActionMsg(t('Sample profile. No application was sent.', 'ملف تجريبي. لم يتم إرسال طلب.'))}
                     className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition-colors cursor-pointer"
                   >
                     <GraduationCap className="w-4 h-4" />

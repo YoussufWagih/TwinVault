@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - milestone-2-sync
+      - 'codex/**'
   pull_request:
     branches:
       - milestone-2-sync
+      - 'dot/**'
 
 permissions:
   contents: read
@@ -36,7 +38,7 @@ jobs:
       - name: Check API JavaScript syntax
         run: npm run api:check
 
-      - name: Run API unit tests
+      - name: Run API and PostgreSQL workflow tests
         run: npm test --prefix server
 
       - name: Build frontend

@@ -1,5 +1,7 @@
 # TwinVault Milestone 2 — Cloud Backend Foundation
 
+This is the original foundation plan. For current progress and remaining checks, see [the private pilot checklist](PILOT.md).
+
 ## Agreed deployment choice
 
 - Managed cloud hosting.

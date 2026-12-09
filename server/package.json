@@ -18,6 +18,7 @@
     "zod": "^4.1.13"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "tsx": "^4.20.6"
   }
 }
