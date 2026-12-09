@@ -156,8 +156,9 @@ and team functions. See [the pilot checklist](PILOT.md) for release checks.
   quote submission or internship application service.
 - Live Supabase, recovery email, Azure OCR, real-device checks, monitoring and
   backup restoration still need verification in the target environment.
-- Stock history and recent transactions have display limits. There is no accounting
-  integration, currency conversion or support for three-decimal invoice totals.
+- Transaction and stock movement histories load in pages. Production order and catalog
+  views still have display limits. There is no accounting integration,
+  currency conversion or support for three-decimal invoice totals.
 
 **Do not use TwinVault to store real confidential company information until production hosting, access controls, file handling, backup/restore, and security testing have been reviewed and approved.**
 

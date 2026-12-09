@@ -5,6 +5,31 @@ import { z } from 'zod';
 const router = Router();
 const organizationIdSchema = z.string().uuid();
 
+function historyPage(query, dateSchema) {
+  const cursorSchema = z.string().max(90).transform(value => value.split('~'))
+    .pipe(z.tuple([dateSchema, z.string().uuid()]));
+  return z.object({
+    organizationId: organizationIdSchema,
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    cursor: cursorSchema.optional(),
+  }).safeParse(query);
+}
+
+async function readHistory(supabase, table, columns, dateColumn, { organizationId, limit, cursor }) {
+  let query = supabase.from(table).select(columns).eq('organization_id', organizationId);
+  // Both cursor values are strictly validated before entering the PostgREST filter.
+  if (cursor) {
+    const [date, id] = cursor;
+    query = query.or(`${dateColumn}.lt.${date},and(${dateColumn}.eq.${date},id.lt.${id})`);
+  }
+  const { data, error } = await query.order(dateColumn, { ascending: false })
+    .order('id', { ascending: false }).limit(limit + 1);
+  if (error) throw error;
+  const rows = (data ?? []).slice(0, limit);
+  const last = data?.length > limit ? rows.at(-1) : null;
+  return { rows, nextCursor: last ? `${last[dateColumn]}~${last.id}` : null };
+}
+
 const partnerSchema = z.object({
   organizationId: organizationIdSchema,
   name: z.string().trim().min(1).max(200),
@@ -171,14 +196,13 @@ router.post('/locations', async (req, res, next) => {
 });
 
 router.get('/transactions', async (req, res, next) => {
-  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
-  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  const parsed = historyPage(req.query, z.iso.date());
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid transaction history page.' });
   try {
-    const { data, error } = await req.supabase.from('business_transactions')
-      .select('id,organization_id,transaction_type,status,reference_number,transaction_date,partner_id,source_location_id,destination_location_id,currency_code,notes,created_by,created_at,business_transaction_lines(id,item_id,quantity,unit_price,line_total,notes)')
-      .eq('organization_id', parsed.data).order('transaction_date', { ascending: false }).limit(100);
-    if (error) throw error;
-    return res.json({ transactions: data ?? [] });
+    const { rows, nextCursor } = await readHistory(req.supabase, 'business_transactions',
+      'id,organization_id,transaction_type,status,reference_number,transaction_date,partner_id,source_location_id,destination_location_id,currency_code,notes,created_by,created_at,business_transaction_lines(id,item_id,quantity,unit_price,line_total,notes)',
+      'transaction_date', parsed.data);
+    return res.json({ transactions: rows, nextCursor });
   } catch (error) { return next(error); }
 });
 
@@ -330,16 +354,13 @@ router.post('/production-orders/:productionOrderId/post', async (req, res, next)
 });
 
 router.get('/movements', async (req, res, next) => {
-  const parsed = organizationIdSchema.safeParse(req.query.organizationId);
-  if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
+  const parsed = historyPage(req.query, z.iso.datetime({ offset: true }));
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid stock history page.' });
   try {
-    const { data, error } = await req.supabase.from('stock_movements')
-      .select('id,organization_id,transaction_id,transaction_line_id,item_id,location_id,quantity_delta,unit_cost,movement_reason,created_by,created_at')
-      .eq('organization_id', parsed.data)
-      .order('created_at', { ascending: false })
-      .limit(250);
-    if (error) throw error;
-    return res.json({ movements: data ?? [] });
+    const { rows, nextCursor } = await readHistory(req.supabase, 'stock_movements',
+      'id,organization_id,transaction_id,transaction_line_id,item_id,location_id,quantity_delta,unit_cost,movement_reason,created_by,created_at',
+      'created_at', parsed.data);
+    return res.json({ movements: rows, nextCursor });
   } catch (error) { return next(error); }
 });
 
