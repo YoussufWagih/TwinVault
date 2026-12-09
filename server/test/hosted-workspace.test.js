@@ -8,6 +8,10 @@ const userId = '00000000-0000-4000-8000-000000000001';
 const organization = { id: '00000000-0000-4000-8000-000000000002', name: 'Test workspace' };
 const membership = { role: 'owner', status: 'active', organizations: organization };
 const downstream = [];
+const historyRequests = [];
+const tieIds = [3, 2, 1].map(number => '00000000-0000-4000-8000-00000000000' + number);
+const transactionDate = '2026-12-09';
+const movementTime = '2026-12-09T12:00:00.123456+00:00';
 
 const supabase = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -22,6 +26,14 @@ const supabase = createServer((req, res) => {
   }
   if (url.pathname === '/rest/v1/organization_memberships') {
     return res.end(JSON.stringify([membership]));
+  }
+  if (['/rest/v1/business_transactions', '/rest/v1/stock_movements'].includes(url.pathname)) {
+    const isTransaction = url.pathname.endsWith('business_transactions');
+    const field = isTransaction ? 'transaction_date' : 'created_at';
+    const value = isTransaction ? transactionDate : movementTime;
+    historyRequests.push({ query: url.searchParams, auth: req.headers.authorization });
+    const index = url.searchParams.has('or') ? 2 : 0;
+    return res.end(JSON.stringify(tieIds.slice(index).map(id => ({ id, [field]: value }))));
   }
   if (url.pathname === '/rest/v1/rpc/create_organization_for_current_user') {
     return res.end(JSON.stringify(organization.id));
@@ -93,3 +105,46 @@ test('same-origin hosted POSTs remain usable without a CORS override', async () 
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await response.json(), { organizationId: organization.id });
 });
+
+for (const { kind, field, date } of [
+  { kind: 'transactions', field: 'transaction_date', date: transactionDate },
+  { kind: 'movements', field: 'created_at', date: movementTime },
+]) {
+  test(`hosted ${kind} history pages through records with the same ${field}`, async () => {
+    const query = new URLSearchParams({
+      __twinvault_route: '/api/v1/inventory/' + kind,
+      organizationId: organization.id,
+      limit: '2',
+    });
+    const request = () => fetch(`${base}/api/twinvault?${query}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const first = await request();
+    assert.equal(first.status, 200);
+    const page = await first.json();
+    assert.deepEqual(page[kind].map(row => row.id), tieIds.slice(0, 2));
+    assert.equal(page.nextCursor, `${date}~${tieIds[1]}`);
+    const firstQuery = historyRequests.at(-1);
+    assert.equal(firstQuery.query.get('organization_id'), 'eq.' + organization.id);
+    assert.equal(firstQuery.query.get('order'), field + '.desc,id.desc');
+    assert.equal(firstQuery.query.get('limit'), '3');
+    assert.equal(firstQuery.auth, `Bearer ${token}`);
+
+    query.set('cursor', page.nextCursor);
+    const second = await request();
+    assert.equal(second.status, 200);
+    const next = await second.json();
+    assert.deepEqual(next[kind].map(row => row.id), tieIds.slice(2));
+    assert.equal(next.nextCursor, null);
+    const filter = historyRequests.at(-1).query.get('or');
+    assert.equal(filter, `(${field}.lt.${date},and(${field}.eq.${date},id.lt.${tieIds[1]}))`);
+
+    const count = historyRequests.length;
+    query.set('cursor', 'invalid-date~' + tieIds[1]);
+    assert.equal((await request()).status, 400);
+    query.delete('cursor');
+    query.set('limit', '101');
+    assert.equal((await request()).status, 400);
+    assert.equal(historyRequests.length, count);
+  });
+}

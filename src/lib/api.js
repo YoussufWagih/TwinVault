@@ -18,11 +18,12 @@ function formatApiError(payload, status) {
   return [message, ...detailMessages, ...formErrors].join(' ');
 }
 
-export async function apiRequest(path, { accessToken, method = 'GET', body } = {}) {
+export async function apiRequest(path, { accessToken, method = 'GET', body, signal } = {}) {
   if (!accessToken) throw new Error('You must be signed in to access TwinVault data.');
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
+    signal,
     headers: {
       Authorization: `Bearer ${accessToken}`,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
