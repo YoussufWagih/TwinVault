@@ -912,6 +912,9 @@ setOrganizationError('');
           <button type="button" onClick={() => setActiveApp('public')} className={`w-full mt-5 rounded-xl border px-4 py-3 text-sm font-semibold transition-colors ${authDark ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
             {t('Explore the Public Index', 'استكشف الدليل العام')}
           </button>
+          <a href="/demo/index.html" className={`block mt-3 rounded-xl px-4 py-3 text-center text-sm font-semibold ${authDark ? 'text-indigo-300 hover:bg-slate-800' : 'text-indigo-700 hover:bg-slate-100'}`}>
+            {t('Try with sample stock', 'جرّب المخزون ببيانات تجريبية')}
+          </a>
           <div className={`mt-5 pt-5 border-t text-[11px] text-center ${authDark ? 'border-slate-800 text-slate-500' : 'border-slate-200 text-slate-400'}`}>{t('Your private company data is accessible only after authentication.', 'لا يمكن الوصول إلى بيانات شركتك الخاصة إلا بعد تسجيل الدخول.')}</div>
         </div>
       </div>

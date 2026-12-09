@@ -68,6 +68,14 @@ The browser defaults to same-origin in a production build; remove any stale
   and a signed-in test user can open its intended workspace. Complete these
   checks on a preview with synthetic data before promoting it.
 
+## Sample stock demo
+
+Open `/demo/index.html` on the frontend, or choose **Try with sample stock**
+from the Internal Vault sign-in screen. Record a delivery or shipment to see
+stock and transaction history update. This demo needs no credentials and does
+not connect to Supabase or use company data. Sample transactions persist only
+in the current browser and can be reset from the demo.
+
 ## Supabase development database
 
 Use a dedicated development Supabase project.
