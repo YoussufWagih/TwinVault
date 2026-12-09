@@ -1,7 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+// The Vercel frontend already supplies this public pair. Only use it as a
+// pair, so a partial server override cannot mix two Supabase projects.
+const useVercelPublicConfig = process.env.VERCEL === '1'
+  && !process.env.SUPABASE_URL && !process.env.SUPABASE_ANON_KEY;
+const supabaseUrl = useVercelPublicConfig ? process.env.VITE_SUPABASE_URL : process.env.SUPABASE_URL;
+const supabaseAnonKey = useVercelPublicConfig ? process.env.VITE_SUPABASE_ANON_KEY : process.env.SUPABASE_ANON_KEY;
 
 export function hasSupabaseConfig() {
   return Boolean(supabaseUrl && supabaseAnonKey);
