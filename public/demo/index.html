@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Try recording deliveries and sales in TwinVault with sample factory data.">
+<title>TwinVault | Stock Demo</title>
+<link rel="stylesheet" href="./demo.css">
+<script type="module" src="./demo.mjs"></script>
+</head>
+<body>
+<header class="mast"><div class="bar"><div class="brand"><span class="mark" aria-hidden="true">TV</span> TwinVault</div><span class="badge">Sample workspace</span></div></header>
+<main>
+<section class="intro"><p class="eyebrow">INTERNAL VAULT / INVENTORY</p><h1>Factory stockroom</h1><p>Record a delivery or shipment. See stock update as soon as you save it.</p></section>
+<div class="deck">
+<section class="panel stock" aria-labelledby="stock-title"><h2 id="stock-title">Stock on hand</h2><div id="stock"></div></section>
+<section class="panel entry" aria-labelledby="transaction-title">
+<h2 id="transaction-title">Record a transaction</h2>
+<p class="secondary">Try adding 25 steel backing plates.</p>
+<form id="movement">
+<label>Transaction type<select id="kind" name="kind"><option value="delivery">Receive a delivery</option><option value="sale">Ship a sale</option></select></label>
+<label>Item<select id="item" name="item"></select></label>
+<label>Quantity<input id="quantity" name="quantity" type="number" inputmode="numeric" min="1" max="9999" required placeholder="25"></label>
+<p id="available" class="secondary"></p>
+<button class="primary" type="submit" id="save">Record delivery</button>
+<p role="status" id="notice"></p>
+</form>
+</section>
+</div>
+<section class="panel activity" aria-labelledby="activity-title"><h2 id="activity-title">Recent transactions</h2><ol id="history"></ol></section>
+<footer>Sample data only. Changes are saved on this browser, not sent to TwinVault. <button id="reset" type="button" class="quiet">Reset sample data</button></footer>
+<noscript><p>Turn on JavaScript to try the stock demo.</p></noscript>
+</main>
+</body>
+</html>

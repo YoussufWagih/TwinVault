@@ -1,4 +1,5 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL?.trim()
+  || (import.meta.env.DEV ? 'http://localhost:4000' : '')).replace(/\/+$/, '');
 
 function formatApiError(payload, status) {
   const message = payload.error || `Request failed (${status}).`;
@@ -29,7 +30,8 @@ export async function apiRequest(path, { accessToken, method = 'GET', body } = {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 
-  const payload = await response.json().catch(() => ({}));
+  const payload = await response.json().catch(() => null);
+  if (!payload) throw new Error(`TwinVault API returned an unexpected response (${response.status}).`);
   if (!response.ok) throw new Error(formatApiError(payload, response.status));
   return payload;
 }

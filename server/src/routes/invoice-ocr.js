@@ -20,39 +20,41 @@ function readField(fields, key) {
   return null;
 }
 
+const monthNames = ['january', 'february', 'march', 'april', 'may', 'june',
+  'july', 'august', 'september', 'october', 'november', 'december'];
+
+function calendarDate(year, month, day) {
+  if (year < 1 || month < 1 || month > 12 || day < 1) return null;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return null;
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 export function normalizeInvoiceDate(field) {
   if (!field) return null;
 
-  const candidates = [field.valueDate, field.valueString, field.content];
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string' || !candidate.trim()) continue;
+  for (const candidate of [field.valueDate, field.valueString, field.content]) {
+    if (typeof candidate !== 'string') continue;
     const value = candidate.trim();
-
-    // Keep ISO dates as-is; HTML date inputs and the API both expect YYYY-MM-DD.
-    const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) {
-      const [, year, month, day] = isoMatch;
-      const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-      if (
-        date.getUTCFullYear() === Number(year) &&
-        date.getUTCMonth() === Number(month) - 1 &&
-        date.getUTCDate() === Number(day)
-      ) return `${year}-${month}-${day}`;
+    const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i);
+    if (iso) {
+      const normalized = calendarDate(...iso.slice(1, 4).map(Number));
+      if (normalized) return normalized;
+      continue;
     }
 
-    // Azure sometimes supplies the printed date as text (for example, "June 2, 2030").
-    // Parse only unambiguous month-name dates; avoid guessing day/month order.
-    if (/[a-z]/i.test(value)) {
-      const timestamp = Date.parse(value);
-      if (Number.isFinite(timestamp)) {
-        const date = new Date(timestamp);
-        return [
-          date.getUTCFullYear(),
-          String(date.getUTCMonth() + 1).padStart(2, '0'),
-          String(date.getUTCDate()).padStart(2, '0'),
-        ].join('-');
-      }
-    }
+    // Read the printed calendar day directly. Date.parse interprets named-month
+    // dates at local midnight, which can move them back a day when converted to UTC.
+    const dayFirst = value.match(/^(\d{1,2})\s+([a-z]+)\.?,?\s+(\d{4})$/i);
+    const monthFirst = value.match(/^([a-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/i);
+    if (!dayFirst && !monthFirst) continue;
+    const [, day, name, year] = dayFirst || [null, monthFirst[2], monthFirst[1], monthFirst[3]];
+    const month = monthNames.findIndex((full) => full === name.toLowerCase() || full.slice(0, 3) === name.toLowerCase()) + 1;
+    const normalized = calendarDate(Number(year), month, Number(day));
+    if (normalized) return normalized;
   }
 
   return null;

@@ -47,6 +47,35 @@ npm run api:dev
 
 The Vite frontend normally runs at `http://localhost:5173`; the API listens at `http://localhost:4000`. `GET /health` is a public health check. Business API routes require a valid Supabase access token in `Authorization: Bearer <token>`.
 
+## Host the frontend and API on Vercel
+
+Deploy the repository root with the Vite preset. The included Vercel configuration
+installs both packages and routes `/api/v1/*` to Express on the same domain.
+The browser defaults to same-origin in a production build; remove any stale
+`VITE_API_BASE_URL` override from the relevant Vercel environment before redeploying.
+
+- Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the development
+  project's URL and publishable/anon key. The Vercel API can reuse this public
+  pair without exposing any additional credential. If you explicitly set the
+  backend equivalents `SUPABASE_URL` and `SUPABASE_ANON_KEY`, set both to
+  the same project's public configuration.
+- For invoice OCR, set `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` and
+  `AZURE_DOCUMENT_INTELLIGENCE_KEY` as server environment variables. Do not
+  add a `VITE_` prefix. Original files still upload directly to private Supabase
+  Storage, not through a Vercel Function.
+- Verify that `GET /health` returns JSON with `configured: true`, an
+  unauthenticated `GET /api/v1/organizations` returns JSON with HTTP 401,
+  and a signed-in test user can open its intended workspace. Complete these
+  checks on a preview with synthetic data before promoting it.
+
+## Sample stock demo
+
+Open `/demo/index.html` on the frontend, or choose **Try with sample stock**
+from the Internal Vault sign-in screen. Record a delivery or shipment to see
+stock and transaction history update. This demo needs no credentials and does
+not connect to Supabase or use company data. Sample transactions persist only
+in the current browser and can be reset from the demo.
+
 ## Supabase development database
 
 Use a dedicated development Supabase project.

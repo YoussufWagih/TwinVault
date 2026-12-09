@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "npm ci && npm ci --prefix server",
+  "functions": {
+    "api/twinvault.js": { "maxDuration": 120 }
+  },
+  "rewrites": [
+    { "source": "/health", "destination": "/api/twinvault?__twinvault_route=/health" },
+    { "source": "/api/v1/:path*", "destination": "/api/twinvault?__twinvault_route=/api/v1/:path*" }
+  ]
+}

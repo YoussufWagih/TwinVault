@@ -27,3 +27,9 @@ test('returns null when Azure did not provide a usable date', () => {
   assert.equal(normalizeInvoiceDate(null), null);
   assert.equal(normalizeInvoiceDate({ content: 'Invoice date not found' }), null);
 });
+
+test('validates leap years and named-month calendar dates without rolling over', () => {
+  assert.equal(normalizeInvoiceDate({ content: 'Feb. 29, 2028' }), '2028-02-29');
+  assert.equal(normalizeInvoiceDate({ content: '30 February 2030' }), null);
+  assert.equal(normalizeInvoiceDate({ content: '2030-06-02 extra text' }), null);
+});
