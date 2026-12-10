@@ -1,4 +1,5 @@
 import WorkspaceTeam from './components/WorkspaceTeam';
+import PublicCompanyContact from './components/PublicCompanyContact';
 import { lineAmount, lineTotal, spendByCurrency, localDate } from '../shared/invoice.js';
 import React, { useState, useMemo, useEffect } from 'react';
 import { isSupabaseConfigured, supabaseAuth, createUserStorageClient } from './lib/supabase';
@@ -21,7 +22,6 @@ import {
   Briefcase,
   ArrowRightLeft,
   Filter,
-  Send,
   GraduationCap,
   Award,
   Layers,
@@ -102,6 +102,7 @@ function matchesBilingualQuery(searchableText, query) {
 const INITIAL_PUBLIC_FIRMS = [
   {
     id: 'PUB-01',
+    publicationStatus: 'sample',
     firmName: 'Delta Nile Apparel OEM',
     location: 'Cairo, Egypt',
     industry: 'Textiles & Apparel',
@@ -114,6 +115,7 @@ const INITIAL_PUBLIC_FIRMS = [
   },
   {
     id: 'PUB-02',
+    publicationStatus: 'sample',
     firmName: 'Mediterranean Looms Ltd.',
     location: 'Alexandria, Egypt',
     industry: 'Textiles & Apparel',
@@ -126,6 +128,7 @@ const INITIAL_PUBLIC_FIRMS = [
   },
   {
     id: 'PUB-03',
+    publicationStatus: 'sample',
     firmName: 'Pharos Pack & Print',
     location: 'Alexandria, Egypt',
     industry: 'Sustainable Packaging',
@@ -444,7 +447,6 @@ setOrganizationError('');
   const [certFilter, setCertFilter] = useState('All');
   const [internshipsOnly, setInternshipsOnly] = useState(false);
   const [selectedFirm, setSelectedFirm] = useState(null);
-  const [dossierActionMsg, setDossierActionMsg] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -802,6 +804,7 @@ setOrganizationError('');
     // Only these explicitly selected fields may cross the private/public boundary.
     // Never copy tags, OCR notes, buyer, factory, SKU, prices, spend, or margin.
     const approvedProfile = {
+      publicationStatus: 'local-preview',
       firmName: record.firmName,
       location: record.firmLocation,
       industry: record.industry,
@@ -827,6 +830,8 @@ setOrganizationError('');
             certifications: Array.from(new Set([...firm.certifications, ...approvedProfile.certifications])),
             openInternships: Array.from(new Set([...firm.openInternships, ...approvedProfile.openInternships])),
             approvalDate: approvedProfile.approvalDate,
+            publicationStatus: approvedProfile.publicationStatus,
+            publicContacts: undefined,
             // Clear legacy hidden metadata that may have been copied from private tags.
             arabicKeywords: ''
           };
@@ -1805,7 +1810,6 @@ setOrganizationError('');
                   key={firm.id}
                   onClick={() => {
                     setSelectedFirm(firm);
-                    setDossierActionMsg(null);
                   }}
                   className="bg-white border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
                 >
@@ -1855,9 +1859,9 @@ setOrganizationError('');
                     ) : (
                       <span className="text-xs text-slate-400">{t('No open internships', 'لا توجد فرص تدريب حالياً')}</span>
                     )}
-                    <span className="text-xs font-semibold text-emerald-700 hover:underline">
+                    <button type="button" onClick={(event) => { event.stopPropagation(); setSelectedFirm(firm); }} className="rounded-md px-2 py-2 text-xs font-semibold text-emerald-700 hover:underline">
                       {t('View Public Dossier →', 'عرض الملف العام ←')}
-                    </span>
+                    </button>
                   </div>
                 </div>
               ))
@@ -2080,13 +2084,15 @@ setOrganizationError('');
       {/* ==================================================================== */}
       {selectedFirm && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+          <div role="dialog" aria-modal="true" aria-labelledby="public-dossier-title" className="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-4 sm:px-6">
               <div>
-                <h3 className="font-bold text-lg text-slate-900">{selectedFirm.firmName}</h3>
+                <h3 id="public-dossier-title" className="text-lg font-bold text-slate-900">{selectedFirm.firmName}</h3>
                 <p className="text-xs text-slate-500">{selectedFirm.location} • {selectedFirm.industry}</p>
               </div>
               <button
+                type="button"
+                aria-label={t('Close public profile', 'إغلاق الملف العام')}
                 onClick={() => setSelectedFirm(null)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200"
               >
@@ -2094,7 +2100,7 @@ setOrganizationError('');
               </button>
             </div>
 
-            <div className="p-6 space-y-5 text-sm">
+            <div className="min-h-0 space-y-5 overflow-y-auto p-4 text-sm sm:p-6">
               <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span>{t('Public profile: Private factory identities, pricing, and buyer contracts are not displayed.', 'ملف عام: لا تظهر هويات المصانع الخاصة أو الأسعار أو عقود المشترين.')}</span>
@@ -2137,32 +2143,7 @@ setOrganizationError('');
                 )}
               </div>
 
-              {/* Interactive Action Buttons */}
-              <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                <button
-                  onClick={() => setDossierActionMsg(t('Sample profile. No quote request was sent.', 'ملف تجريبي. لم يتم إرسال طلب عرض سعر.'))}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors cursor-pointer"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>{t('Request Quote', 'طلب عرض سعر')}</span>
-                </button>
-                {selectedFirm.openInternships.length > 0 && (
-                  <button
-                    onClick={() => setDossierActionMsg(t('Sample profile. No application was sent.', 'ملف تجريبي. لم يتم إرسال طلب.'))}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition-colors cursor-pointer"
-                  >
-                    <GraduationCap className="w-4 h-4" />
-                    <span>{t('Apply for Internship', 'التقديم للتدريب')}</span>
-                  </button>
-                )}
-              </div>
-
-              {dossierActionMsg && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{dossierActionMsg}</span>
-                </div>
-              )}
+              <PublicCompanyContact key={selectedFirm.id} listing={selectedFirm} language={language} />
             </div>
           </div>
         </div>
