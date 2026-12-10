@@ -36,6 +36,17 @@ const createInvoiceSchema = z.object({
   })).max(100).optional(),
 });
 
+const invoiceVersionSchema = z.object({
+  organizationId: z.string().uuid(),
+  updatedAt: z.iso.datetime({ offset: true }),
+});
+const updateInvoiceSchema = createInvoiceSchema.omit({
+  sourceDocumentId: true, certifications: true, internships: true, privateTags: true, confirmAdjustedTotal: true,
+}).required().extend({
+  updatedAt: invoiceVersionSchema.shape.updatedAt,
+  confirmAdjustedTotal: z.boolean().optional(),
+}).strict();
+
 const invoiceColumns = [
   'id', 'organization_id', 'invoice_number', 'invoice_date', 'buyer_name',
   'supplier_name', 'factory_name', 'factory_region', 'material', 'sku',
@@ -77,7 +88,16 @@ router.get('/', async (req, res, next) => {
 });
 
 router.post('/', async (req, res, next) => {
-  const parsed = createInvoiceSchema.safeParse(req.body);
+  return saveInvoice(req, res, next);
+});
+
+router.patch('/:invoiceId', (req, res, next) => saveInvoice(req, res, next, req.params.invoiceId));
+
+async function saveInvoice(req, res, next, invoiceId) {
+  if (invoiceId !== undefined && !z.string().uuid().safeParse(invoiceId).success) {
+    return res.status(400).json({ error: 'A valid invoice ID is required.' });
+  }
+  const parsed = (invoiceId ? updateInvoiceSchema : createInvoiceSchema).safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid invoice data.', details: parsed.error.flatten() });
   }
@@ -110,7 +130,7 @@ router.post('/', async (req, res, next) => {
     material: input.material ?? null,
     sku: input.sku ?? null,
     unit_cost: input.unitCost ?? null,
-    net_spend: input.netSpend ?? subtotal,
+    net_spend: invoiceId ? input.netSpend : (input.netSpend ?? subtotal),
     margin_percent: input.marginPercent ?? null,
     capacity: input.capacity ?? null,
     certifications: input.certifications ?? [],
@@ -123,6 +143,19 @@ router.post('/', async (req, res, next) => {
   };
 
   try {
+    if (invoiceId) {
+      // Do not write ownership, tenant fields, source files or hidden annotations.
+      const editable = { ...row };
+      for (const key of ['organization_id', 'created_by', 'certifications', 'internships', 'private_tags']) {
+        delete editable[key];
+      }
+      const { data, error } = await req.supabase.from('invoices').update(editable)
+        .eq('organization_id', input.organizationId).eq('id', invoiceId)
+        .eq('updated_at', input.updatedAt).select(invoiceColumns).maybeSingle();
+      if (error) throw error;
+      if (!data) return invoiceConflict(res);
+      return res.json({ invoice: data });
+    }
     const { data, error } = input.sourceDocumentId
       ? await req.supabase.rpc('create_invoice_with_document', {
         invoice_data: row, source_document_id: input.sourceDocumentId,
@@ -142,6 +175,35 @@ router.post('/', async (req, res, next) => {
         error: 'An invoice with this invoice number already exists in this workspace.',
       });
     }
+    return next(error);
+  }
+}
+
+function invoiceConflict(res) {
+  return res.status(409).json({
+    error: 'The invoice changed or you do not have permission. Reload invoices and try again.',
+  });
+}
+
+router.delete('/:invoiceId', async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.invoiceId);
+  const parsed = invoiceVersionSchema.strict().safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    return res.status(400).json({ error: 'A valid invoice, workspace and version are required.' });
+  }
+  try {
+    // RLS permits owner/admin only. The composite FK rejects an attached source
+    // even if it was linked after the confirmation dialog opened.
+    const { data, error } = await req.supabase.from('invoices').delete()
+      .eq('organization_id', parsed.data.organizationId).eq('id', id.data)
+      .eq('updated_at', parsed.data.updatedAt).select('id').maybeSingle();
+    if (error?.code === '23503') {
+      return res.status(409).json({ error: 'This invoice has a linked source file and was not deleted.' });
+    }
+    if (error) throw error;
+    if (!data) return invoiceConflict(res);
+    return res.json({ deletedId: data.id });
+  } catch (error) {
     return next(error);
   }
 });

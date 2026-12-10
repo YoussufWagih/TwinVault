@@ -117,3 +117,53 @@ test('stock view fetches all pages beyond the service row limit', async () => {
   assert.equal(result.balances.length, rows.length);
   assert.equal(result.balances.at(-1).quantity, 2.5);
 });
+
+const version = '2026-12-09T20:10:04.123456+00:00';
+const recordID = '00000000-0000-4000-8000-000000000002';
+const editInput = { ...input, updatedAt: version, confirmAdjustedTotal: false,
+  invoiceDate: null, buyerName: null, supplierName: null, factoryName: null,
+  factoryRegion: null, material: null, sku: null, unitCost: null, netSpend: null,
+  marginPercent: null, capacity: null, industry: null, ocrNotes: null, lineItems: [],
+};
+const mutate = (method, body) => fetch(base + '/invoices/' + recordID, {
+  method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+function invoiceMutationDb(result) {
+  const call = { filters: [] };
+  return { call, from(table) { call.table = table; return this; },
+    update(row) { call.row = row; return this; },
+    delete() { call.deleted = true; return this; },
+    eq(column, value) { call.filters.push([column, value]); return this; },
+    select(columns) { call.columns = columns; return this; },
+    maybeSingle() { return result; },
+  };
+}
+
+test('editing checks workspace and exact revision without writing private annotations or creator', async () => {
+  db = invoiceMutationDb({ data: { id: recordID } });
+  assert.equal((await mutate('PATCH', { ...editInput, buyerName: 'Updated' })).status, 200);
+  assert.deepEqual(db.call.filters, [['organization_id', id], ['id', recordID], ['updated_at', version]]);
+  assert.equal(db.call.row.buyer_name, 'Updated');
+  for (const key of ['created_by', 'organization_id', 'private_tags', 'certifications', 'internships']) {
+    assert.equal(Object.hasOwn(db.call.row, key), false);
+  }
+  assert.equal((await mutate('PATCH', { ...editInput, sourceDocumentId: id })).status, 400);
+  assert.equal((await mutate('PATCH', { ...input, updatedAt: version })).status, 400);
+  db = invoiceMutationDb({ data: null });
+  assert.equal((await mutate('PATCH', editInput)).status, 409);
+});
+
+test('invoice deletion preserves document links, and stale or forbidden rows do not report deletion', async () => {
+  const body = { organizationId: id, updatedAt: version };
+  db = invoiceMutationDb({ data: { id: recordID } });
+  const success = await mutate('DELETE', body);
+  assert.deepEqual(await success.json(), { deletedId: recordID });
+  assert.deepEqual(db.call.filters, [['organization_id', id], ['id', recordID], ['updated_at', version]]);
+  db = invoiceMutationDb({ error: { code: '23503' } });
+  const linked = await mutate('DELETE', body);
+  assert.equal(linked.status, 409);
+  assert.match((await linked.json()).error, /linked source/);
+  db = invoiceMutationDb({ data: null });
+  assert.equal((await mutate('DELETE', body)).status, 409);
+  assert.equal((await mutate('DELETE', { organizationId: id })).status, 400);
+});
