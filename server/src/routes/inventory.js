@@ -253,6 +253,26 @@ router.post('/transactions/:transactionId/post', async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+router.post('/transactions/:transactionId/reverse', async (req, res, next) => {
+  const parsed = z.object({ transactionId: z.string().uuid(), organizationId: organizationIdSchema })
+    .safeParse({ transactionId: req.params.transactionId, organizationId: req.body?.organizationId });
+  if (!parsed.success) return res.status(400).json({ error: 'Valid workspace and transaction IDs are required.' });
+  try {
+    const { data, error } = await req.supabase.rpc('reverse_business_transaction', {
+      input_organization_id: parsed.data.organizationId,
+      target_transaction_id: parsed.data.transactionId,
+    });
+    if (error) {
+      if (error.code === '42501') return res.status(403).json({ error: 'You do not have permission to reverse this transaction.' });
+      if (error.code === 'P0002') return res.status(404).json({ error: 'Transaction not found in this workspace.' });
+      if (error.code === '23514') return res.status(409).json({ error: 'Not enough stock remains at the original receiving location to reverse this transaction.' });
+      if (error.code === '22023') return res.status(409).json({ error: 'This transaction cannot be reversed.' });
+      throw error;
+    }
+    return res.json({ result: data });
+  } catch (error) { return next(error); }
+});
+
 router.get('/bills-of-materials', async (req, res, next) => {
   const parsed = organizationIdSchema.safeParse(req.query.organizationId);
   if (!parsed.success) return res.status(400).json({ error: 'A valid organization ID is required.' });
