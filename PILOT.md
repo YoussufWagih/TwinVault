@@ -57,6 +57,12 @@ offsetting movements remain visible, and retry the reversal once. Keep the
 Public Index in sample mode: preview and copy all three contact drafts in English
 and Arabic, with no recipient and no actual emails sent.
 
+For live OCR, the [synthetic invoice fixture](docs/fixtures/synthetic-invoice.png)
+contains no real records. Expected: invoice TV-SAMPLE-1042, March 12, 2025,
+three line items (EGP 210.00, EGP 142.00, EGP 48.00), total EGP 400.00.
+Run extraction before saving. Compare each field against the image and keep
+the artifact in the staging workspace only.
+
 Read-only check of the full hosted routing surface:
 
 ```sh
