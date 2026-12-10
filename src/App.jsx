@@ -1,3 +1,4 @@
+import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
 import { lineAmount, lineTotal, spendByCurrency, localDate } from '../shared/invoice.js';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -340,6 +341,10 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
     if (error) setAuthError(error.message);
     else {
       setSession(null);
+      setShowInvoiceForm(false);
+      setInvoiceEditTarget(null);
+      setInvoiceDeleteTarget(null);
+      setInvoiceForm(blankInvoice());
       setPrivateRecords([]);
       setSelectedRecord(null);
       setActiveApp('vault');
@@ -409,6 +414,13 @@ setOrganizationError('');
   const [pendingPublish, setPendingPublish] = useState(null);
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [invoiceSaving, setInvoiceSaving] = useState(false);
+  const [invoiceEditTarget, setInvoiceEditTarget] = useState(null);
+  const [invoiceDeleteTarget, setInvoiceDeleteTarget] = useState(null);
+  const [invoiceDeleting, setInvoiceDeleting] = useState(false);
+  const [invoiceDeleteError, setInvoiceDeleteError] = useState('');
+  const invoiceRole = organizations.find(m => m.organizations?.id === selectedOrganizationId)?.role;
+  const canEditInvoice = ['owner', 'admin', 'manager'].includes(invoiceRole);
+  const canDeleteInvoice = ['owner', 'admin'].includes(invoiceRole);
   const [invoiceFormError, setInvoiceFormError] = useState('');
   const [showDocumentUpload, setShowDocumentUpload] = useState(false);
   const [documentFile, setDocumentFile] = useState(null);
@@ -479,6 +491,8 @@ setOrganizationError('');
           return {
             id: row.invoice_number || row.id,
             dbId: row.id,
+            organizationId: row.organization_id,
+            updatedAt: row.updated_at,
             date,
             year: date ? date.slice(0, 4) : '',
             buyer: row.buyer_name || '',
@@ -690,6 +704,7 @@ setOrganizationError('');
         ocrNotes: extracted.rawText || '',
         lineItems: extractedLineItems,
       });
+      setInvoiceEditTarget(null);
       setInvoiceFormError('');
       setShowInvoiceForm(true);
     } catch (error) {
@@ -699,9 +714,43 @@ setOrganizationError('');
     }
   };
 
-  const handleCreateInvoice = async (event) => {
+  const openInvoiceEdit = (record) => {
+    setInvoiceEditTarget(record);
+    setInvoiceForm(editInvoiceDraft(record));
+    setConfirmedInvoice(null);
+    setInvoiceFormError('');
+    setSelectedRecord(null);
+    setShowInvoiceForm(true);
+  };
+
+  const handleDeleteInvoice = async () => {
+    const record = invoiceDeleteTarget;
+    if (!record || invoiceDeleting || !session?.access_token || !canDeleteInvoice
+      || record.organizationId !== selectedOrganizationId) return;
+    setInvoiceDeleting(true);
+    setInvoiceDeleteError('');
+    try {
+      const result = await apiRequest(`/api/v1/invoices/${record.dbId}`, {
+        accessToken: session.access_token,
+        method: 'DELETE',
+        body: { organizationId: record.organizationId, updatedAt: record.updatedAt },
+      });
+      if (result.deletedId !== record.dbId) throw new Error('The server did not confirm deletion.');
+      setInvoiceDeleteTarget(null);
+      setSelectedRecord(null);
+      setInvoiceOffset(0);
+      setInvoiceReloadKey(key => key + 1);
+    } catch (error) {
+      setInvoiceDeleteError(error.message || t('Could not delete this invoice.', 'تعذر حذف هذه الفاتورة.'));
+    } finally {
+      setInvoiceDeleting(false);
+    }
+  };
+
+  const handleSaveInvoice = async (event) => {
     event.preventDefault();
-    if (!session?.access_token || !selectedOrganizationId) return;
+    if (!session?.access_token || !selectedOrganizationId || invoiceSaving
+      || (invoiceEditTarget && (!canEditInvoice || invoiceEditTarget.organizationId !== selectedOrganizationId))) return;
 
     setInvoiceSaving(true);
     setInvoiceFormError('');
@@ -710,13 +759,13 @@ setOrganizationError('');
         const normalized = String(value ?? '').trim();
         return normalized === '' ? null : Number(normalized);
       };
-      const result = await apiRequest('/api/v1/invoices', {
+      const result = await apiRequest(invoiceEditTarget ? `/api/v1/invoices/${invoiceEditTarget.dbId}` : '/api/v1/invoices', {
         accessToken: session.access_token,
-        method: 'POST',
+        method: invoiceEditTarget ? 'PATCH' : 'POST',
         body: {
           organizationId: selectedOrganizationId,
           currencyCode: invoiceForm.currencyCode.trim().toUpperCase() || null,
-          sourceDocumentId: invoiceForm.sourceDocumentId,
+          ...(invoiceEditTarget ? { updatedAt: invoiceEditTarget.updatedAt } : { sourceDocumentId: invoiceForm.sourceDocumentId }),
           confirmAdjustedTotal: hasAdjustment && confirmed,
           invoiceNumber: invoiceForm.invoiceNumber.trim(),
           invoiceDate: invoiceForm.invoiceDate || null,
@@ -743,6 +792,7 @@ setOrganizationError('');
 
       if (!result.invoice) throw new Error('The invoice was not returned by the server.');
       setInvoiceForm(blankInvoice());
+      setInvoiceEditTarget(null);
       setInvoiceOffset(0);
       setVaultQuery('');
       setVaultFilter('all');
@@ -1050,7 +1100,7 @@ setOrganizationError('');
     {!organizationLoading && !organizationLoadError && session?.access_token && (
       <WorkspaceTeam workspaceId={selectedOrganizationId} accessToken={session.access_token}
         memberships={organizations} t={t} onSelect={selectWorkspace}
-        locked={Boolean(ocrBusyDocumentId || invoiceSaving || documentUploadBusy || organizationBusy)} />
+        locked={Boolean(ocrBusyDocumentId || invoiceSaving || invoiceDeleting || documentUploadBusy || organizationBusy)} />
     )}
     {organizationLoading ? (
       <section className="min-h-[50vh] flex flex-col items-center justify-center text-center">
@@ -1177,6 +1227,7 @@ setOrganizationError('');
                 onClick={() => {
                   setInvoiceFormError('');
                   setConfirmedInvoice(null);
+                  setInvoiceEditTarget(null);
                   setInvoiceForm({ ...blankInvoice(), invoiceDate: localDate() });
                   setShowInvoiceForm(true);
                 }}
@@ -1454,18 +1505,18 @@ setOrganizationError('');
      </main>
       )}
 
-      {showInvoiceForm && activeApp === 'vault' && (
+      {showInvoiceForm && activeApp === 'vault' && (!invoiceEditTarget || invoiceEditTarget.organizationId === selectedOrganizationId) && (
         <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div role="dialog" aria-modal="true" aria-labelledby="add-invoice-title" className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h2 id="add-invoice-title" className="text-xl font-bold text-white">{t('Add private invoice', 'إضافة فاتورة خاصة')}</h2>
+                <h2 id="add-invoice-title" className="text-xl font-bold text-white">{invoiceEditTarget ? t('Edit private invoice', 'تعديل فاتورة خاصة') : t('Add private invoice', 'إضافة فاتورة خاصة')}</h2>
                 <p className="mt-1 text-sm text-slate-400">{t('Save this record to the selected company workspace.', 'احفظ هذا السجل في مساحة عمل الشركة المحددة.')}</p>
               </div>
-              <button type="button" onClick={() => setShowInvoiceForm(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+              <button type="button" disabled={invoiceSaving} onClick={() => setShowInvoiceForm(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleCreateInvoice} className="space-y-5">
-              <label className="block text-xs font-semibold text-slate-300">
+            <form onSubmit={handleSaveInvoice} className="space-y-5">
+              {!invoiceEditTarget && <label className="block text-xs font-semibold text-slate-300">
                 {t('Source file (optional)', 'الملف الأصلي (اختياري)')}
                 <select className="mt-2 block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm"
                   value={invoiceForm.sourceDocumentId || ''}
@@ -1474,7 +1525,7 @@ setOrganizationError('');
                   {documents.filter(doc => !doc.invoice_id).map(doc =>
                     <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}
                 </select>
-              </label>
+              </label>}
               {invoiceForm.sourceDocumentId && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
@@ -1645,7 +1696,7 @@ setOrganizationError('');
               </label>}
               {invoiceFormError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{invoiceFormError}</p>}
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
-                <button type="button" onClick={() => setShowInvoiceForm(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
+                <button type="button" disabled={invoiceSaving} onClick={() => setShowInvoiceForm(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
                 <button type="submit" disabled={invoiceSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
                   {invoiceSaving && <Loader2 className="h-4 w-4 animate-spin" />}
                   {invoiceSaving ? t('Saving...', 'جارٍ الحفظ...') : t('Save invoice', 'حفظ الفاتورة')}
@@ -1866,10 +1917,29 @@ setOrganizationError('');
         </main>
       )}
 
+      {invoiceDeleteTarget && activeApp === 'vault' && invoiceDeleteTarget.organizationId === selectedOrganizationId && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="delete-invoice-title" aria-describedby="delete-invoice-warning"
+            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-white">
+            <h2 id="delete-invoice-title" className="text-lg font-bold">{t('Delete invoice?', 'حذف الفاتورة؟')}</h2>
+            <p id="delete-invoice-warning" className="break-words text-sm text-slate-300">
+              {t('This permanently deletes the private invoice record. This cannot be undone.', 'سيؤدي هذا إلى حذف سجل الفاتورة الخاصة نهائياً ولا يمكن التراجع عنه.')} <strong>{invoiceDeleteTarget.id}</strong>
+            </p>
+            {invoiceDeleteError && <p role="alert" className="text-sm text-red-300">{invoiceDeleteError}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={invoiceDeleting} className="rounded-lg border border-slate-600 px-4 py-2 text-sm"
+                onClick={() => setInvoiceDeleteTarget(null)}>{t('Cancel', 'إلغاء')}</button>
+              <button type="button" disabled={invoiceDeleting} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold disabled:opacity-60"
+                onClick={handleDeleteInvoice}>{invoiceDeleting ? t('Deleting…', 'جارٍ الحذف…') : t('Permanently delete', 'حذف نهائي')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ==================================================================== */}
       {/* MODAL 1: INSPECT SCAN (SPLIT-SCREEN DATABASE VS PAPER SCAN)          */}
       {/* ==================================================================== */}
-      {selectedRecord && (
+      {selectedRecord && !invoiceDeleteTarget && selectedRecord.organizationId === selectedOrganizationId && activeApp === 'vault' && (
         <div role="dialog" aria-modal="true" aria-label={selectedRecord.id} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
             
@@ -1966,6 +2036,19 @@ setOrganizationError('');
                     </div>
                   </div>}
                 </div>
+
+                {(canEditInvoice || canDeleteInvoice) && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      {canEditInvoice && <button type="button" className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-white"
+                        onClick={() => openInvoiceEdit(selectedRecord)}>{t('Edit invoice', 'تعديل الفاتورة')}</button>}
+                      {canDeleteInvoice && !selectedRecord.documents.length && <button type="button" className="rounded-lg border border-red-700 px-4 py-2 text-sm text-red-300"
+                        onClick={() => { setInvoiceDeleteError(''); setInvoiceDeleteTarget(selectedRecord); }}>{t('Delete invoice', 'حذف الفاتورة')}</button>}
+                    </div>
+                    {canDeleteInvoice && selectedRecord.documents.length > 0 &&
+                      <p className="text-xs text-slate-400">{t('Invoices with source files cannot be deleted.', 'لا يمكن حذف الفواتير المرتبطة بملفات أصلية.')}</p>}
+                  </div>
+                )}
 
                 {/* Sync Redacted Capabilities Action */}
                 <div className="pt-2">

@@ -115,3 +115,23 @@ test('receipt, transfer, BOM, production and sale reconcile against the stock le
   await assert.rejects(move('sale', warehouse, null, output, 3), /Insufficient stock/);
   assert.equal(await stock(output, warehouse), 2);
 });
+
+test('invoice maintenance respects tenant and role policies, preserves source files and the audit trail', async () => {
+  await signIn(owner);
+  const add = (number) => scalar('insert into invoices(organization_id,invoice_number) values ($1,$2) returning id', org, number);
+  const linked = await add('MAINT-LINKED');
+  const manual = await add('MAINT-MANUAL');
+  await scalar(`insert into documents(organization_id,invoice_id,storage_path,original_filename,content_type,size_bytes)
+    values ($1,$2,'sample/kept.pdf','kept.pdf','application/pdf',42) returning id`, org, linked);
+  await signIn(employee); // The prior test promoted this user to manager.
+  assert.equal(await scalar("update invoices set buyer_name='Corrected' where id=$1 returning buyer_name", linked), 'Corrected');
+  assert.equal(await scalar('with d as (delete from invoices where id=$1 returning id) select count(*)::int from d', manual), 0);
+  const other = await scalar("select create_organization_for_current_user('Unrelated workshop')");
+  const unrelated = await scalar("insert into invoices(organization_id,invoice_number) values ($1,'OTHER') returning id", other);
+  await signIn(owner);
+  assert.equal(await scalar("with u as (update invoices set buyer_name='Wrong' where id=$1 returning id) select count(*)::int from u", unrelated), 0);
+  assert.equal(await scalar('with d as (delete from invoices where id=$1 returning id) select count(*)::int from d', unrelated), 0);
+  await assert.rejects(db.query('delete from invoices where id=$1', [linked]), /foreign key/);
+  assert.equal(await scalar('delete from invoices where id=$1 returning id', manual), manual);
+  assert.equal(await scalar("select count(*)::int from audit_events where organization_id=$1 and action='delete' and entity_type='invoices' and entity_id=$2", org, manual), 1);
+});
