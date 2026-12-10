@@ -135,3 +135,53 @@ test('invoice maintenance respects tenant and role policies, preserves source fi
   assert.equal(await scalar('delete from invoices where id=$1 returning id', manual), manual);
   assert.equal(await scalar("select count(*)::int from audit_events where organization_id=$1 and action='delete' and entity_type='invoices' and entity_id=$2", org, manual), 1);
 });
+
+test('posted stock reversals preserve history, enforce workspace roles, and are idempotent', async () => {
+  await signIn(owner);
+  const differentOrg = await scalar("select public.create_organization_for_current_user('Other workshop')");
+  const item = await scalar("insert into inventory_items(organization_id,name,item_type,base_unit) values ($1,'Reversal item','raw_material','pcs') returning id", org);
+  const first = await scalar("insert into storage_locations(organization_id,name) values ($1,'Reversal origin') returning id", org);
+  const second = await scalar("insert into storage_locations(organization_id,name) values ($1,'Reversal destination') returning id", org);
+  const partner = await scalar("insert into business_partners(organization_id,name,partner_type) values ($1,'Reversal partner','both') returning id", org);
+  const draft = (type, source, destination, quantities) => scalar(
+    "select create_business_transaction($1,$2,current_date,$3,$4,$5,'EGP',null,null,$6)",
+    org, type, type === 'transfer' ? null : partner, source, destination,
+    JSON.stringify(quantities.map(quantity => ({ itemId: item, quantity, unitPrice: 2 }))),
+  );
+  const post = id => scalar('select post_business_transaction($1)', id);
+  const reverse = (id, activeOrg = org) => scalar('select reverse_business_transaction($1,$2)', activeOrg, id);
+  const stock = location => scalar('select coalesce(sum(quantity_on_hand),0)::int from inventory_stock_balances where organization_id=$1 and item_id=$2 and location_id=$3', org, item, location);
+
+  const purchase = await draft('purchase', null, first, [4, 6]);
+  await assert.rejects(reverse(purchase), { code: '22023' });
+  await post(purchase);
+  const transfer = await draft('transfer', first, second, [2, 3]);
+  await post(transfer);
+  const sale = await draft('sale', second, null, [2]);
+  await post(sale);
+  assert.deepEqual([await stock(first), await stock(second)], [5, 3]);
+
+  await assert.rejects(reverse(purchase, differentOrg), { code: 'P0002' });
+  const employeeMembership = await scalar('select id from organization_memberships where organization_id=$1 and user_id=$2', org, employee);
+  await scalar("select manage_workspace_team($1,'role',$2,null,'employee')", org, employeeMembership);
+  await signIn(employee);
+  await assert.rejects(reverse(transfer), { code: '42501' });
+  await signIn(owner);
+  await assert.rejects(reverse(purchase), { code: '23514' });
+  await assert.rejects(reverse(transfer), { code: '23514' });
+  assert.equal(await scalar('select status from business_transactions where id=$1', transfer), 'posted');
+  assert.equal(await scalar("select count(*)::int from stock_movements where transaction_id=$1 and movement_reason='transaction_reversal'", transfer), 0);
+
+  assert.equal((await reverse(sale)).stockMovementsCreated, 1);
+  assert.deepEqual([await stock(first), await stock(second)], [5, 5]);
+  assert.equal((await reverse(transfer)).stockMovementsCreated, 4);
+  assert.deepEqual([await stock(first), await stock(second)], [10, 0]);
+  assert.equal((await reverse(purchase)).stockMovementsCreated, 2);
+  assert.deepEqual([await stock(first), await stock(second)], [0, 0]);
+  assert.equal((await reverse(purchase)).alreadyReversed, true);
+  assert.equal(await scalar('select status from business_transactions where id=$1', purchase), 'void');
+  assert.equal(await scalar('select count(*)::int from business_transaction_lines where transaction_id=$1', purchase), 2);
+  assert.equal(await scalar("select count(*)::int from stock_movements where transaction_id=$1 and movement_reason='purchase_received'", purchase), 2);
+  assert.equal(await scalar("select count(*)::int from stock_movements where transaction_id=$1 and movement_reason='transaction_reversal'", purchase), 2);
+  assert.equal(await scalar("select count(*)::int from audit_events where entity_id=$1 and action='reverse' and actor_user_id=$2", purchase, owner), 1);
+});
