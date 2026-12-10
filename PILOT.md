@@ -63,6 +63,12 @@ three line items (EGP 210.00, EGP 142.00, EGP 48.00), total EGP 400.00.
 Run extraction before saving. Compare each field against the image and keep
 the artifact in the staging workspace only.
 
+Then check the [synthetic Arabic/EGP invoice](docs/fixtures/synthetic-ar-egp-invoice.png):
+TV-AR-1043, ١٣ مارس ٢٠٢٥ (2025-03-13), two lines (EGP 300.00 and 150.00),
+total EGP 450.00. Record whether the model or reviewer supplied the date,
+currency and totals. An absent or conflicting currency must remain blank
+until reviewed. Confirm the saved record and original retrieval separately.
+
 Read-only check of the full hosted routing surface:
 
 ```sh

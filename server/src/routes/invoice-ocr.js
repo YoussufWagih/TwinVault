@@ -24,6 +24,18 @@ function readField(fields, key) {
 const monthNames = ['january', 'february', 'march', 'april', 'may', 'june',
   'july', 'august', 'september', 'october', 'november', 'december'];
 
+const egyptianMonthNames = [
+  ['يناير'], ['فبراير'], ['مارس'], ['ابريل'], ['مايو'], ['يونيو', 'يونيه'],
+  ['يوليو', 'يوليه'], ['اغسطس'], ['سبتمبر'], ['اكتوبر'], ['نوفمبر'], ['ديسمبر'],
+];
+
+function normalizeOcrText(value) {
+  return value.normalize('NFKC')
+    .replace(/[٠-٩۰-۹]/g, char => String(char.charCodeAt(0) - (char <= '٩' ? 0x660 : 0x6f0)))
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/[\p{M}\p{Cf}ـ]/gu, '').trim();
+}
+
 function calendarDate(year, month, day) {
   if (year < 1 || month < 1 || month > 12 || day < 1) return null;
   const date = new Date(0);
@@ -39,7 +51,7 @@ export function normalizeInvoiceDate(field) {
 
   for (const candidate of [field.valueDate, field.valueString, field.content]) {
     if (typeof candidate !== 'string') continue;
-    const value = candidate.trim();
+    const value = normalizeOcrText(candidate);
     const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i);
     if (iso) {
       const normalized = calendarDate(...iso.slice(1, 4).map(Number));
@@ -49,6 +61,14 @@ export function normalizeInvoiceDate(field) {
 
     // Read the printed calendar day directly. Date.parse interprets named-month
     // dates at local midnight, which can move them back a day when converted to UTC.
+    const arabic = value.match(/^(\d{1,2})\s+(\p{Script=Arabic}+)\s+(\d{4})(?:\s*م)?$/u);
+    if (arabic) {
+      const [, day, name, year] = arabic;
+      const month = egyptianMonthNames.findIndex(names => names.includes(name)) + 1;
+      const normalized = calendarDate(Number(year), month, Number(day));
+      if (normalized) return normalized;
+      continue;
+    }
     const dayFirst = value.match(/^(\d{1,2})\s+([a-z]+)\.?,?\s+(\d{4})$/i);
     const monthFirst = value.match(/^([a-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/i);
     if (!dayFirst && !monthFirst) continue;
@@ -70,6 +90,26 @@ function readLineItem(item, key) {
   if (typeof field.valueCurrency?.amount === 'number') return field.valueCurrency.amount;
   if (typeof field.content === 'string') return field.content;
   return null;
+}
+
+export function normalizeInvoiceCurrency(fields) {
+  const total = fields?.InvoiceTotal;
+  const codeField = readField(fields, 'CurrencyCode');
+  const normalizeCode = code => {
+    const trimmed = typeof code === 'string' ? code.trim().toUpperCase() : '';
+    return /^[A-Z]{3}$/.test(trimmed) ? trimmed : null;
+  };
+  const modelCode = normalizeCode(total?.valueCurrency?.currencyCode);
+  const statedCode = normalizeCode(codeField);
+  const explicitEgp = [codeField, total?.content].some(value =>
+    typeof value === 'string' &&
+    /(?:^|[^\p{L}])(?:EGP|جنيه(?:ا)?\s+مصري(?:ا)?|ج\s*\.\s*م\.?)(?:$|[^\p{L}])/iu
+      .test(normalizeOcrText(value))
+  );
+  // Don't infer a currency from a bare currency symbol or the workspace locale.
+  // Conflicting signals should stay blank for human review.
+  const codes = new Set([modelCode, statedCode, explicitEgp ? 'EGP' : null].filter(Boolean));
+  return codes.size === 1 ? codes.values().next().value : null;
 }
 
 function normalizeInvoiceResult(result) {
@@ -114,7 +154,7 @@ function normalizeInvoiceResult(result) {
     unitCost: lineItems.length === 1 ? lineItems[0].unitPrice : null,
     // Prefer the invoice's explicit total; use a complete line-item sum only as a fallback.
     netSpend: invoiceTotal ?? calculatedTotal,
-    currencyCode: fields.InvoiceTotal?.valueCurrency?.currencyCode ?? readField(fields, 'CurrencyCode'),
+    currencyCode: normalizeInvoiceCurrency(fields),
     lineItems,
     rawText,
     modelId: result?.modelId ?? 'prebuilt-invoice',
