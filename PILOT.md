@@ -27,7 +27,7 @@ are needed for these tests.
 | Check | Expected result | Status |
 | --- | --- | --- |
 | Preview | Vercel serves the app, the health check returns JSON with configured true, and the sample stock demo loads | Verify on the preview |
-| Development database | Review the pending migrations, take a backup and apply through `202612100002_workspace_team.sql` in the dedicated development project | Pending authorized database rollout |
+| Development database | Review the pending migrations, take a backup and apply through `202612100004_reverse_stock_transactions.sql` in a dedicated staging project | Pending authorized database rollout |
 | Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Awaiting development setup |
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
@@ -38,11 +38,34 @@ are needed for these tests.
 
 ## Release order
 
-1. Use the development branch and Dot's hosted API changes from PR #1.
-   Keep the original main prototype separate.
+1. Use the integrated changes from PR #7 and confirm the current candidate SHA in Vercel. Keep the original main prototype separate.
 2. Configure preview-only environment values following the README. Keep Azure
    credentials on the server. Use manual entry if the pilot excludes OCR.
-3. Review and apply the development database changes before testing the preview.
-   Record the deployed commit and test outcomes here or in the pull request.
+3. Identify the Supabase project referenced by the currently deployed live app before any migrations. The project labeled Development is not isolated if the production frontend points to it. Use a different project for staging, configure this preview branch only, then run `supabase migration list --remote` and review `supabase db push --remote --dry-run` before applying in staging. Never copy customer data to staging. Record the deployed commit and test outcomes in the pull request.
 4. Keep real supplier publication off. Only promote a reviewed build after
    the checks above have passed and production approval has been given.
+
+
+## Candidate checks for invoice corrections and contact
+
+Use two test accounts in separate workspaces. Verify that an owner or admin can
+edit and delete a synthetic manual invoice, a manager can only edit, and an
+employee cannot change either. Check that an attached source file prevents
+deletion and that stale edits do not overwrite newer changes. For stock, compare
+balances before the transaction and after its reversal, confirm the original and
+offsetting movements remain visible, and retry the reversal once. Keep the
+Public Index in sample mode: preview and copy all three contact drafts in English
+and Arabic, with no recipient and no actual emails sent.
+
+Read-only check of the full hosted routing surface:
+
+```sh
+TWINVAULT_SMOKE_ORIGIN=https://your-approved-preview.example node scripts/smoke-hosted.mjs
+```
+
+Optionally provide `TWINVAULT_SMOKE_TOKEN` as a short-lived synthetic test
+user session via environment variables, and `TWINVAULT_SMOKE_ORG` as that
+user's staging workspace UUID. The command makes GET requests only, rejects
+redirects, and logs check names only. Never paste a token into chat or a plain
+shell command that would save it in history. For a protected Vercel preview,
+use the signed-in browser rather than removing protection.
