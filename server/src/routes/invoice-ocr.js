@@ -4,7 +4,18 @@ import { z } from 'zod';
 
 const router = Router();
 const bucket = 'private-invoices';
-const maxFileSize = 25 * 1024 * 1024;
+// The currently used Azure F0 tier accepts up to 4 MiB per analysis.
+// Private archival storage has a separate, larger limit.
+const defaultOcrMaxMiB = 4;
+const archiveMaxMiB = 25;
+const bytesPerMiB = 1024 * 1024;
+
+function ocrMaxMiB() {
+  const configured = Number(process.env.AZURE_DOCUMENT_INTELLIGENCE_MAX_FILE_MIB);
+  return Number.isInteger(configured) && configured >= 1 && configured <= archiveMaxMiB
+    ? configured
+    : defaultOcrMaxMiB;
+}
 const apiVersion = '2024-11-30';
 const pollIntervalMs = 1500;
 const maxPollAttempts = 60;
@@ -171,9 +182,15 @@ router.post('/:documentId/extract', async (req, res, next) => {
   const apiKey = process.env.AZURE_DOCUMENT_INTELLIGENCE_KEY?.trim();
   if (!endpoint || !apiKey) {
     return res.status(503).json({
-      error: 'Arabic and English invoice extraction is not configured yet. Add the Azure Document Intelligence endpoint and key to the API environment.',
+      error: 'Automatic extraction is not available here yet. Your original is still saved. You can enter the invoice manually.',
     });
   }
+
+  const maxMiB = ocrMaxMiB();
+  const maxBytes = maxMiB * bytesPerMiB;
+  const rejectLargeFile = () => res.status(413).json({
+    error: `Automatic extraction supports files up to ${maxMiB} MB. Your original is still saved. Enter the invoice manually or upload a smaller scan.`,
+  });
 
   try {
     const { data: document, error: lookupError } = await req.supabase
@@ -183,9 +200,7 @@ router.post('/:documentId/extract', async (req, res, next) => {
       .single();
 
     if (lookupError) throw lookupError;
-    if (document.size_bytes > maxFileSize) {
-      return res.status(413).json({ error: 'This document exceeds the OCR file-size limit.' });
-    }
+    if (document.size_bytes > maxBytes) return rejectLargeFile();
     if (!['application/pdf', 'image/jpeg', 'image/png'].includes(document.content_type)) {
       return res.status(415).json({ error: 'Only PDF, JPG, and PNG files can be extracted.' });
     }
@@ -196,13 +211,17 @@ router.post('/:documentId/extract', async (req, res, next) => {
       .download(document.storage_path);
     if (downloadError) throw downloadError;
 
+    // Check the stored object as well as the browser-supplied metadata.
+    if (file.size > maxBytes) return rejectLargeFile();
     const bytes = Buffer.from(await file.arrayBuffer());
+    if (bytes.byteLength > maxBytes) return rejectLargeFile();
     const analyzeUrl = new URL(
       `/documentintelligence/documentModels/prebuilt-invoice:analyze?api-version=${apiVersion}`,
       `${endpoint}/`
     );
     const analyzeResponse = await fetch(analyzeUrl, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Ocp-Apim-Subscription-Key': apiKey,
         'Content-Type': 'application/octet-stream',
@@ -211,6 +230,9 @@ router.post('/:documentId/extract', async (req, res, next) => {
       signal: AbortSignal.timeout(30000),
     });
 
+    if (analyzeResponse.status === 429) {
+      return res.status(429).json({ error: 'Automatic extraction is busy. Try again shortly or enter the invoice manually.' });
+    }
     if (!analyzeResponse.ok) {
       const details = await analyzeResponse.json().catch(() => null);
       console.error('Azure invoice analysis request failed:', analyzeResponse.status, details?.error?.code);
@@ -231,9 +253,13 @@ router.post('/:documentId/extract', async (req, res, next) => {
     for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
       const pollResponse = await fetch(operationUrl, {
+        redirect: 'error',
         headers: { 'Ocp-Apim-Subscription-Key': apiKey },
         signal: AbortSignal.timeout(15000),
       });
+      if (pollResponse.status === 429) {
+        return res.status(429).json({ error: 'Automatic extraction is busy. Try again shortly or enter the invoice manually.' });
+      }
       if (!pollResponse.ok) {
         return res.status(502).json({ error: 'Azure could not return the extraction result.' });
       }
