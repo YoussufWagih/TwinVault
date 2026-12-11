@@ -53,6 +53,32 @@ are needed for these tests.
    the checks above have passed and production approval has been given.
 
 
+## Production upgrade rehearsal
+
+`node --test server/test/production-upgrade.test.js` runs the nine existing
+migrations in a disposable database, creates a synthetic invoice with a linked
+original and posted stock, then applies only the three pending migrations. It
+checks that the prior data, permissions, ledger and old API write shapes remain
+compatible. It also reverses a receipt posted before the upgrade. This is not
+a test against production data or a recovery backup.
+
+Before an approved production rollout:
+
+1. Verify the live deployment, database target, and exact three pending
+   migrations. Record the existing deploy as the rollback target.
+2. Confirm there is a restorable database backup and a separate backup for
+   private original files. [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
+   exclude actual Storage files. Keep backups private and never copy live records
+   into staging.
+3. Apply only the reviewed schema changes. Smoke-test the old app against the
+   upgraded schema first. Then build the approved commit for **Production** with
+   production-scoped settings. Do not repoint the live domain at the shared
+   staging preview or push the old prototype branch.
+4. Verify the live build uses the intended production Supabase project and
+   preserves private API auth. If the deployment fails, first restore the last
+   working Vercel deployment. Leave additive database changes in place unless
+   a separate database recovery plan is approved.
+
 ## Signed-in staging checks on Dec 11
 
 - Created a synthetic workspace through the protected preview with a disposable staging owner. Saved invoice TV-QA-1211 at EGP 450, corrected it to EGP 475, and verified the corrected buyer and total after a reload. Confirmed deletion, then verified it was still absent after another reload.
