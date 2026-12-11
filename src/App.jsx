@@ -2,7 +2,7 @@ import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
 import PublicCompanyContact from './components/PublicCompanyContact';
 import { lineAmount, lineTotal, spendByCurrency, localDate } from '../shared/invoice.js';
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { isSupabaseConfigured, supabaseAuth, createUserStorageClient } from './lib/supabase';
 import { apiRequest } from './lib/api';
 import InventoryWorkspace from './components/InventoryWorkspace';
@@ -427,6 +427,7 @@ setOrganizationError('');
   const [invoiceFormError, setInvoiceFormError] = useState('');
   const [showDocumentUpload, setShowDocumentUpload] = useState(false);
   const [documentFile, setDocumentFile] = useState(null);
+  const documentFileInput = useRef(null);
   const [documentUploadBusy, setDocumentUploadBusy] = useState(false);
   const [documentUploadError, setDocumentUploadError] = useState('');
   const [documents, setDocuments] = useState([]);
@@ -575,6 +576,16 @@ setOrganizationError('');
     return () => { cancelled = true; };
   }, [session?.access_token, selectedOrganizationId, documentReloadKey]);
 
+  const handlePasteDocument = (event) => {
+    if (documentUploadBusy) return;
+    const file = event.clipboardData.files[0];
+    if (!file) return;
+    event.preventDefault();
+    if (documentFileInput.current) documentFileInput.current.value = '';
+    setDocumentFile(file);
+    setDocumentUploadError('');
+  };
+
   const handleUploadDocument = async (event) => {
     event.preventDefault();
     if (!session?.access_token || !selectedOrganizationId || !documentFile) return;
@@ -714,6 +725,14 @@ setOrganizationError('');
     } finally {
       setOcrBusyDocumentId(null);
     }
+  };
+
+  const openManualInvoice = (sourceDocumentId = null) => {
+    setInvoiceFormError('');
+    setConfirmedInvoice(null);
+    setInvoiceEditTarget(null);
+    setInvoiceForm({ ...blankInvoice(), invoiceDate: localDate(), sourceDocumentId });
+    setShowInvoiceForm(true);
   };
 
   const openInvoiceEdit = (record) => {
@@ -1229,13 +1248,7 @@ setOrganizationError('');
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setInvoiceFormError('');
-                  setConfirmedInvoice(null);
-                  setInvoiceEditTarget(null);
-                  setInvoiceForm({ ...blankInvoice(), invoiceDate: localDate() });
-                  setShowInvoiceForm(true);
-                }}
+                onClick={() => openManualInvoice()}
                 disabled={!selectedOrganizationId}
                 className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-950/20"
               >
@@ -1324,7 +1337,17 @@ setOrganizationError('');
                       <p className="text-sm text-slate-200 truncate">{doc.original_filename}</p>
                       <p className="text-[11px] text-slate-500">{(doc.size_bytes / (1024 * 1024)).toFixed(2)} MB · {doc.created_at.slice(0, 10)}</p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                    {!doc.invoice_id && (
+                      <button
+                        type="button"
+                        onClick={() => openManualInvoice(doc.id)}
+                        disabled={Boolean(ocrBusyDocumentId)}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+                      >
+                        {t('Enter manually', 'إدخال يدوي')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleExtractDocument(doc.id)}
@@ -1722,26 +1745,35 @@ setOrganizationError('');
               </div>
               <button type="button" onClick={() => setShowDocumentUpload(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleUploadDocument} className="space-y-4">
-              <label htmlFor="invoice-document-file" className="block rounded-xl border border-dashed border-slate-600 bg-slate-950 p-5 text-center cursor-pointer hover:border-indigo-500">
-                <Upload className="w-7 h-7 mx-auto mb-2 text-indigo-400" />
-                <span className="block text-sm font-semibold text-slate-200">{documentFile?.name || t('Choose an invoice file', 'اختر ملف الفاتورة')}</span>
-                <span className="block text-xs text-slate-500 mt-1">{documentFile ? `${(documentFile.size / (1024 * 1024)).toFixed(2)} MB` : t('Select a PDF, JPG, or PNG file', 'اختر ملف PDF أو JPG أو PNG')}</span>
-              </label>
-              <input
-                id="invoice-document-file"
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                onChange={(event) => {
-                  setDocumentFile(event.target.files?.[0] || null);
-                  setDocumentUploadError('');
-                }}
-                className="sr-only"
-                required
-              />
+            <form onSubmit={handleUploadDocument} onPaste={handlePasteDocument} className="space-y-4">
+              <div className="rounded-xl border border-dashed border-slate-600 bg-slate-950 p-4">
+                <label htmlFor="invoice-document-file" className="mb-2 block text-sm font-semibold text-slate-200">
+                  {t('Choose an invoice file', 'اختر ملف الفاتورة')}
+                </label>
+                <input
+                  id="invoice-document-file"
+                  name="invoice-document-file"
+                  ref={documentFileInput}
+                  autoFocus
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  onChange={(event) => {
+                    setDocumentFile(event.target.files?.[0] || null);
+                    setDocumentUploadError('');
+                  }}
+                  disabled={documentUploadBusy}
+                  className="block w-full text-sm text-slate-200 file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:font-semibold file:text-slate-100 hover:file:bg-slate-700 focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:opacity-60"
+                  aria-describedby="invoice-upload-tip"
+                />
+                <p id="invoice-upload-tip" className="mt-2 text-xs text-slate-400">
+                  {documentFile
+                    ? `${documentFile.name} · ${(documentFile.size / (1024 * 1024)).toFixed(2)} MB`
+                    : t('On a computer, you can also paste a JPG or PNG here.', 'على الكمبيوتر، يمكنك أيضاً لصق صورة JPG أو PNG هنا.')}
+                </p>
+              </div>
               {documentUploadError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{documentUploadError}</p>}
               <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200">
-                {t('After uploading, choose Extract data beside the file to read Arabic or English invoice details. Review every suggested value before saving it as a private invoice.', 'بعد الرفع، اختر استخراج البيانات بجوار الملف لقراءة تفاصيل الفاتورة بالعربية أو الإنجليزية. راجع كل قيمة مقترحة قبل حفظها كفاتورة خاصة.')}
+                {t('After uploading, choose Enter manually to link the original without OCR, or Extract data and review the suggested values before saving.', 'بعد الرفع، اختر إدخال يدوي لربط الملف الأصلي دون استخراج البيانات، أو اختر استخراج البيانات وراجع القيم المقترحة قبل الحفظ.')}
               </div>
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
                 <button type="button" onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
