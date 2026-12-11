@@ -25,7 +25,7 @@ are needed for these tests.
 ## Verified deployment baseline
 
 - **Production, Dec 11:** the public app and health check returned HTTP 200; an unsigned workspace request returned HTTP 401 with `no-store`. The public JavaScript bundle points to TwinVault-Development, not the staging project. A read-only schema check there found no invoice-currency column, invoice-workflow RPC, workspace team RPC, or stock-reversal RPC. Do not promote the feature preview against that schema without reviewing the three pending migrations and the release plan.
-- **Protected preview, code candidate `81290cd`:** the separate staging database has 12 migrations and all four schema features checked above. The preview passed signed-out routing and sample contact-draft checks. Signed-in manual invoice and stock-reversal tests passed on Dec 11 (details below). Private storage retrieval and live OCR have not passed. Forty local tests passed as well as lint and build.
+- **Protected preview, code candidate `81290cd`:** the separate staging database has 12 migrations and all four schema features checked above. The preview passed signed-out routing and sample contact-draft checks. Signed-in manual invoice and stock-reversal tests passed on Dec 11 (details below). Private original upload, linking, and retrieval passed on the protected preview; live OCR is not configured there. Forty local tests passed as well as lint and build.
 - **Test in this order:** manual invoice edits/deletion and stock receipts/reversals first, then private synthetic upload/retrieval, then live OCR. Azure is not configured for the protected preview. Do not block the manual workflow on Azure or test uploads with customer records.
 
 ## Before inviting a pilot client
@@ -37,7 +37,7 @@ are needed for these tests.
 | Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Owner sign-in and workspace creation passed in staging; extra hosted role checks pending |
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
-| Invoice | Upload a sample, review the suggested fields, save once, reopen and download the correct original. Confirm EGP and USD remain separate | Manual create/edit/delete passed in staging; linked originals and Azure pending |
+| Invoice | Upload a sample, review the suggested fields, save once, reopen and download the correct original. Confirm EGP and USD remain separate | Manual create/edit/delete plus original upload/link/download passed in staging; Azure pending |
 | Stock | Receive 10 units, transfer 8, consume 6 to produce 3, sell 1. Confirm 2 raw units remain at each location and 2 finished units remain | Receipt/reversal passed in staging; hosted transfer, production and sale remain separate checks |
 | Devices | Review Arabic and English sign-in, entry, downloads and stock on iPhone and desktop. Test how the iPhone picker handles a High Efficiency photo | Browser viewport tested; real device pending |
 | Operations | Confirm monitoring, data retention, backup restoration and a rollback owner. Complete access and privacy review | Before any confidential data |
@@ -57,7 +57,7 @@ are needed for these tests.
 
 - Created a synthetic workspace through the protected preview with a disposable staging owner. Saved invoice TV-QA-1211 at EGP 450, corrected it to EGP 475, and verified the corrected buyer and total after a reload. Confirmed deletion, then verified it was still absent after another reload.
 - Recorded and posted a 10-unit purchase in the synthetic receiving location. Stock showed 10 units. Reversal restored zero stock, retained the original transaction as Reversed, and showed both +10 and −10 movements in Stock history.
-- The cloud browser did not return a file-chooser event, so original upload/retrieval is not verified; this does not establish a product failure on an iPhone. Staging does not have Azure credentials. Real-device capture, linked-document deletion protection on the hosted app, and live OCR remain separate checks.
+- The visible native file picker successfully uploaded a synthetic PNG to the private bucket. Used Enter manually to preselect and link it to invoice TV-QA-FILE-1211; the link persisted across reload and the UI did not allow deletion of the linked invoice. Downloaded the original from the invoice on code candidate `9cfa261` and verified its SHA-256 matched the uploaded bytes. The browser showed the expected missing OCR configuration message; then manual entry worked. Real iPhone picker/camera capture and live Azure extraction remain separate checks.
 - No production records, deployment, or database schema were changed.
 
 ## Candidate checks for invoice corrections and contact
