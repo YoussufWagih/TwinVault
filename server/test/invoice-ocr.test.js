@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeInvoiceCurrency, normalizeInvoiceDate } from '../src/routes/invoice-ocr.js';
+import ocrRouter, { normalizeInvoiceCurrency, normalizeInvoiceDate } from '../src/routes/invoice-ocr.js';
 
 test('keeps valid ISO invoice dates in YYYY-MM-DD format', () => {
   assert.equal(normalizeInvoiceDate({ valueDate: '2030-06-02' }), '2030-06-02');
@@ -52,4 +52,99 @@ test('recognizes EGP from explicit OCR currency fields but rejects ambiguity', (
   assert.equal(normalizeInvoiceCurrency({ InvoiceTotal: { content: '450 EGP', valueCurrency: { currencyCode: 'USD' } } }), null);
   assert.equal(normalizeInvoiceCurrency({ InvoiceTotal: { content: '£450.00' } }), null);
   assert.equal(normalizeInvoiceCurrency({ InvoiceTotal: { content: '450.00' }, VendorName: { content: 'EGP Supplies' } }), null);
+});
+
+const runExtraction = async (t, { reportedSize, fileSize, limit, analyze } = {}) => {
+  t.mock.property(process, 'env', {
+    ...process.env,
+    AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: 'https://ocr.example.test',
+    AZURE_DOCUMENT_INTELLIGENCE_KEY: 'synthetic-test-only',
+    AZURE_DOCUMENT_INTELLIGENCE_MAX_FILE_MIB: limit ?? '',
+  });
+  const external = t.mock.method(globalThis, 'fetch', async (...args) => {
+    assert.ok(analyze, 'The oversized file must never be sent to Azure');
+    return analyze(...args);
+  });
+  let storageReads = 0;
+  const request = {
+    params: { documentId: 'a9d141d9-45fa-49a9-9671-5b744d5644bd' },
+    supabase: {
+      from: () => ({
+        select: () => ({ eq: () => ({ single: async () => ({
+          data: { id: 'test-document', size_bytes: reportedSize ?? 20, content_type: 'application/pdf', storage_path: 'synthetic' },
+        }) }) }),
+      }),
+      storage: {
+        from: () => ({ download: async () => {
+          storageReads += 1;
+          return { data: new Blob([new Uint8Array(fileSize ?? 20)]) };
+        } }),
+      },
+    },
+  };
+  const response = {
+    code: 200,
+    status(code) { this.code = code; return this; },
+    json(data) { this.data = data; return this; },
+  };
+  const extraction = ocrRouter.stack.find(({ route }) => route?.path === '/:documentId/extract').route.stack[0].handle;
+  await extraction(request, response, (error) => { throw error; });
+  return { code: response.code, data: response.data, storageReads, external: external.mock.callCount() };
+};
+
+test('oversize invoice metadata is rejected before reading storage or calling Azure', async (t) => {
+  const result = await runExtraction(t, { reportedSize: 4 * 1024 * 1024 + 1 });
+  assert.equal(result.code, 413);
+  assert.match(result.data.error, /4 MB.*original is still saved.*manually/);
+  assert.equal(result.storageReads, 0);
+  assert.equal(result.external, 0);
+});
+
+test('the stored file size is checked independently of upload metadata', async (t) => {
+  const result = await runExtraction(t, { fileSize: 4 * 1024 * 1024 + 1 });
+  assert.equal(result.code, 413);
+  assert.equal(result.storageReads, 1);
+  assert.equal(result.external, 0);
+});
+
+test('a deliberately raised archive-bounded OCR limit still handles Azure throttling', async (t) => {
+  const result = await runExtraction(t, {
+    fileSize: 4 * 1024 * 1024 + 1,
+    limit: '5',
+    analyze: async (url, options) => {
+      assert.equal(url.origin, 'https://ocr.example.test');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.body.byteLength, 4 * 1024 * 1024 + 1);
+      return new Response(null, { status: 429 });
+    },
+  });
+  assert.equal(result.code, 429);
+  assert.match(result.data.error, /busy.*enter the invoice manually/);
+  assert.equal(result.external, 1);
+});
+
+test('a synthetic Azure response completes the extraction flow without saving an invoice', async (t) => {
+  const result = await runExtraction(t, {
+    analyze: async (url, options) => {
+      assert.equal(options.redirect, 'error');
+      if (url.pathname.endsWith(':analyze')) {
+        return new Response(null, { status: 202, headers: { 'operation-location': 'https://ocr.example.test/result' } });
+      }
+      assert.equal(url.pathname, '/result');
+      return Response.json({
+        status: 'succeeded',
+        analyzeResult: { documents: [{ fields: {
+          InvoiceId: { valueString: 'TV-QA-FIXTURE' },
+          InvoiceDate: { content: '١٣ مارس ٢٠٢٥' },
+          InvoiceTotal: { valueCurrency: { amount: 450, currencyCode: 'EGP' } },
+        } }] },
+      });
+    },
+  });
+  assert.equal(result.code, 200);
+  assert.equal(result.data.extraction.invoiceNumber, 'TV-QA-FIXTURE');
+  assert.equal(result.data.extraction.invoiceDate, '2025-03-13');
+  assert.equal(result.data.extraction.netSpend, 450);
+  assert.equal(result.data.extraction.currencyCode, 'EGP');
+  assert.equal(result.external, 2);
 });
