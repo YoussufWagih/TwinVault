@@ -652,19 +652,15 @@ setOrganizationError('');
   };
 
   const handleDownloadDocument = async (documentId) => {
-    const downloadTab = window.open('about:blank', '_blank');
     setDocumentDownloadError('');
     try {
       const result = await apiRequest(`/api/v1/documents/${documentId}/download`, {
         accessToken: session.access_token,
       });
-      if (downloadTab) {
-        downloadTab.location.href = result.signedUrl;
-      } else {
-        window.location.assign(result.signedUrl);
-      }
+      // Storage already returns this signed URL as an attachment. Starting it
+      // in the current tab avoids leaving a blank popup on mobile and desktop.
+      window.location.assign(result.signedUrl);
     } catch (error) {
-      if (downloadTab) downloadTab.close();
       setDocumentDownloadError(error.message || t('Could not download this file.', 'تعذر تنزيل هذا الملف.'));
     }
   };
