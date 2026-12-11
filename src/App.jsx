@@ -1,7 +1,7 @@
 import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
 import PublicCompanyContact from './components/PublicCompanyContact';
-import { lineAmount, lineTotal, spendByCurrency, localDate } from '../shared/invoice.js';
+import { lineAmount, lineTotal, spendByCurrency, localDate, summarizeInvoiceMaterials, INVOICE_MATERIAL_LIMIT } from '../shared/invoice.js';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { isSupabaseConfigured, supabaseAuth, createUserStorageClient } from './lib/supabase';
 import { apiRequest } from './lib/api';
@@ -686,9 +686,6 @@ setOrganizationError('');
       }
       const calculatedTotal = lineTotal(extractedLineItems);
       setConfirmedInvoice(null);
-      const materials = [...new Set(
-        extractedLineItems.map((item) => item.description.trim()).filter(Boolean)
-      )];
       setInvoiceForm({
         sourceDocumentId: documentId,
         currencyCode: String(extracted.currencyCode || '').trim().toUpperCase(),
@@ -698,7 +695,7 @@ setOrganizationError('');
         supplierName: extracted.supplierName || '',
         factoryName: '',
         factoryRegion: '',
-        material: materials.length ? materials.join(', ') : (extracted.material || ''),
+        material: summarizeInvoiceMaterials(extractedLineItems, extracted.material),
         sku: '',
         // Do not copy the first product's price into a multi-product invoice header.
         unitCost: extractedLineItems.length > 1
@@ -1575,7 +1572,7 @@ setOrganizationError('');
                       type={type || 'text'}
                       required={Boolean(required)}
                       pattern={key === 'currencyCode' ? '[A-Za-z]{3}' : undefined}
-                      maxLength={key === 'currencyCode' ? 3 : undefined}
+                      maxLength={key === 'currencyCode' ? 3 : key === 'material' ? INVOICE_MATERIAL_LIMIT : undefined}
                       min={type === 'number' ? '0' : undefined}
                       max={key === 'marginPercent' ? '100' : undefined}
                       step={type === 'number' ? 'any' : undefined}
@@ -1627,8 +1624,7 @@ setOrganizationError('');
                               const lineItems = current.lineItems.map((line, lineIndex) => lineIndex === index
                                 ? { ...line, description: event.target.value, descriptionConfidence: null }
                                 : line);
-                              const materials = [...new Set(lineItems.map((line) => String(line.description ?? '').trim()).filter(Boolean))];
-                              return { ...current, lineItems, material: materials.join(', ') };
+                              return { ...current, lineItems, material: summarizeInvoiceMaterials(lineItems) };
                             })}
                             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
                           />
@@ -1675,12 +1671,11 @@ setOrganizationError('');
                             type="button"
                             onClick={() => setInvoiceForm((current) => {
                               const lineItems = current.lineItems.filter((_, lineIndex) => lineIndex !== index);
-                              const materials = [...new Set(lineItems.map((line) => String(line.description ?? '').trim()).filter(Boolean))];
                               const total = lineTotal(lineItems);
                               return {
                                 ...current,
                                 lineItems,
-                                material: materials.join(', '),
+                                material: summarizeInvoiceMaterials(lineItems),
                                 netSpend: current.netSpend !== '' && Number(current.netSpend) !== lineTotal(current.lineItems)
                                     ? current.netSpend : String(total ?? ''),
                               };

@@ -69,7 +69,10 @@ Before an approved production rollout:
 2. Confirm there is a restorable database backup and a separate backup for
    private original files. [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
    exclude actual Storage files. Keep backups private and never copy live records
-   into staging.
+   into staging. Reconcile the database's `documents.storage_path` references
+   against exported `private-invoices` object keys. Check counts and checksums,
+   then rehearse with a synthetic restore: a signed-in owner should download an
+   identical original, while another workspace must not be able to download it.
 3. Apply only the reviewed schema changes. Smoke-test the old app against the
    upgraded schema first. Then build the approved commit for **Production** with
    production-scoped settings. Do not repoint the live domain at the shared
@@ -100,8 +103,11 @@ and Arabic, with no recipient and no actual emails sent.
 For live OCR, the [synthetic invoice fixture](docs/fixtures/synthetic-invoice.png)
 contains no real records. Expected: invoice TV-SAMPLE-1042, March 12, 2025,
 three line items (EGP 210.00, EGP 142.00, EGP 48.00), total EGP 400.00.
-Run extraction before saving. Compare each field against the image and keep
-the artifact in the staging workspace only.
+Run extraction, review or correct the form, save once, reload and download the
+original. Compare the date and every row against the image. Confirm the header
+unit cost stays blank for multiple lines, and that correcting a line description
+updates the materials summary and persists. Compare the downloaded original
+against the fixture checksum; keep all test records in staging.
 
 Then check the [synthetic Arabic/EGP invoice](docs/fixtures/synthetic-ar-egp-invoice.png):
 TV-AR-1043, ١٣ مارس ٢٠٢٥ (2025-03-13), two lines (EGP 300.00 and 150.00),

@@ -1,4 +1,4 @@
-import { lineAmount, lineTotal } from '../../../shared/invoice.js';
+import { lineAmount, lineTotal, INVOICE_MATERIAL_LIMIT } from '../../../shared/invoice.js';
 import { Router } from 'express';
 import { z } from 'zod';
 
@@ -17,7 +17,7 @@ const createInvoiceSchema = z.object({
   supplierName: z.string().max(200).optional().nullable(),
   factoryName: z.string().max(200).optional().nullable(),
   factoryRegion: z.string().max(200).optional().nullable(),
-  material: z.string().max(300).optional().nullable(),
+  material: z.string().max(INVOICE_MATERIAL_LIMIT).optional().nullable(),
   sku: z.string().max(100).optional().nullable(),
   unitCost: z.number().finite().nonnegative().lt(1e10).optional().nullable(),
   netSpend: money.nullish(),

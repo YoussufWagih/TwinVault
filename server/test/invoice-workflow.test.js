@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
-import { lineAmount, lineTotal, spendByCurrency } from '../../shared/invoice.js';
+import { lineAmount, lineTotal, spendByCurrency, summarizeInvoiceMaterials } from '../../shared/invoice.js';
 import invoices from '../src/routes/invoices.js';
 import organizations from '../src/routes/organizations.js';
 import inventory from '../src/routes/inventory.js';
@@ -76,6 +76,36 @@ test('reviewed OCR invoice uses the atomic document operation and reports confli
   assert.equal(call.args.invoice_data.net_spend, 11);
   db = { rpc: () => ({ single: () => ({ error: { code: 'P0002' } }) }) };
   assert.equal((await post('/invoices', invoice)).status, 409);
+});
+
+test('reviewed scans with no detected date or a long materials summary still save', async () => {
+  const lines = [
+    { description: 'Steel backing plate '.repeat(8).trim(), amount: 210 },
+    { description: 'AA'.repeat(75) + ' 📦', amount: 142 },
+    { description: 'Fixture (2x6m)', amount: 48 },
+  ];
+  const fullSummary = lines.map(line => line.description).join(', ');
+  assert.ok(fullSummary.length > 300);
+  const summary = summarizeInvoiceMaterials(lines);
+  assert.ok(summary.length <= 300);
+  assert.ok(summary.endsWith('…'));
+  assert.equal(summarizeInvoiceMaterials([{ description: 'a'.repeat(298) + '📦x' }]), 'a'.repeat(298) + '…');
+  assert.equal(summarizeInvoiceMaterials([{ description: 'Fixture (2x6m)' }, { description: 'Fixture (2x6m)' }]), 'Fixture (2x6m)');
+  db = { rpc: (_name, args) => ({ single: () => ({ data: args.invoice_data }) }) };
+  for (const invoiceDate of [null, '2025-03-12']) {
+    const response = await post('/invoices', {
+      ...input, sourceDocumentId: id, invoiceDate, unitCost: null,
+      material: summary, netSpend: 400, lineItems: lines,
+    });
+    assert.equal(response.status, 201);
+    const { invoice } = await response.json();
+    assert.equal(invoice.invoice_date, invoiceDate);
+    assert.equal(invoice.currency_code, 'EGP');
+    assert.equal(invoice.unit_cost, null);
+    assert.equal(invoice.material, summary);
+    assert.equal(invoice.net_spend, 400);
+    assert.deepEqual(invoice.line_items, lines);
+  }
 });
 
 test('invoice pagination has a stable sort, one lookahead row and bounded inputs', async () => {
