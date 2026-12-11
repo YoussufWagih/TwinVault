@@ -62,7 +62,15 @@ The browser defaults to same-origin in a production build; remove any stale
 - For invoice OCR, set `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` and
   `AZURE_DOCUMENT_INTELLIGENCE_KEY` as server environment variables. Do not
   add a `VITE_` prefix. Original files still upload directly to private Supabase
-  Storage, not through a Vercel Function.
+  Storage, not through a Vercel Function. Private originals can be up to 25 MB.
+  Automatic extraction defaults to 4 MB for the Azure Free tier. Azure Free
+  also processes only the first two pages, so review every result against the
+  original. On a verified higher-capacity tier, you can set the server-only
+  `AZURE_DOCUMENT_INTELLIGENCE_MAX_FILE_MIB` to an integer from 1 to 25.
+  See [Azure service limits](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/service-limits?view=doc-intel-4.0.0).
+- TwinVault currently archives PDF, JPG and PNG, not HEIC originals. For new
+  iPhone photos, [Most Compatible camera mode](https://support.apple.com/en-eg/116944)
+  saves JPEG, or upload a PDF scan. Check the real iPhone picker separately.
 - Verify that `GET /health` returns JSON with `configured: true`, an
   unauthenticated `GET /api/v1/organizations` returns JSON with HTTP 401,
   and a signed-in test user can open its intended workspace. Complete these
@@ -130,8 +138,8 @@ These features have not all been independently verified in a production deployme
 
 ## Private pilot
 
-Apply both December 10 migrations in order to a dedicated development database
-before testing this build. The API and browser now expect the new invoice fields
+Apply the three December 10 migrations in order to a dedicated development
+database before testing this build. The API and browser now expect the new invoice fields
 and team functions. See [the pilot checklist](PILOT.md) for release checks.
 
 - Owners and admins invite employees and managers using a verified email address.
