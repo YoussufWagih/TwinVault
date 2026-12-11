@@ -22,26 +22,33 @@ schemas. It applies every migration in filename order. It also exercises the
 hosted Express handler with a simulated Supabase service. No live credentials
 are needed for these tests.
 
+## Verified deployment baseline
+
+- **Production, Dec 11:** the public app and health check returned HTTP 200; an unsigned workspace request returned HTTP 401 with `no-store`. The public JavaScript bundle points to TwinVault-Development, not the staging project. A read-only schema check there found no invoice-currency column, invoice-workflow RPC, workspace team RPC, or stock-reversal RPC. Do not promote the feature preview against that schema without reviewing the three pending migrations and the release plan.
+- **Protected preview, code candidate `81290cd`:** the separate staging database has 12 migrations and all four schema features checked above. The preview passed signed-out routing and sample contact-draft checks. Its invoice writes, private storage and inventory flows are not yet signed-in hosted passes. Forty local tests passed as well as lint and build.
+- **Test in this order:** manual invoice edits/deletion and stock receipts/reversals first, then private synthetic upload/retrieval, then live OCR. Azure is not configured for the protected preview. Do not block the manual workflow on Azure or test uploads with customer records.
+
 ## Before inviting a pilot client
 
 | Check | Expected result | Status |
 | --- | --- | --- |
-| Preview | Vercel serves the app, the health check returns JSON with configured true, and the sample stock demo loads | Verify on the preview |
-| Development database | Review the pending migrations, take a backup and apply through `202612100004_reverse_stock_transactions.sql` in a dedicated staging project | Pending authorized database rollout |
-| Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Awaiting development setup |
+| Preview | Vercel serves the app and same-origin API; the sample contact flow sends nothing | Passed on protected preview |
+| Development database | Review the pending migrations, take a backup and apply through `202612100004_reverse_stock_transactions.sql` in a dedicated staging project | All 12 applied in isolated staging; production rollout pending |
+| Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Signed-out protection passed; staging has no test account yet |
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
 | Invoice | Upload a sample, review the suggested fields, save once, reopen and download the correct original. Confirm EGP and USD remain separate | Manual entry and SQL covered locally, hosted storage and Azure pending |
 | Stock | Receive 10 units, transfer 8, consume 6 to produce 3, sell 1. Confirm 2 raw units remain at each location and 2 finished units remain | Local SQL passed, hosted check pending |
-| Devices | Review Arabic and English sign-in, entry, downloads and stock on iPhone and desktop | Browser viewport tested, real device pending |
+| Devices | Review Arabic and English sign-in, entry, downloads and stock on iPhone and desktop. Test how the iPhone picker handles a High Efficiency photo | Browser viewport tested; real device pending |
 | Operations | Confirm monitoring, data retention, backup restoration and a rollback owner. Complete access and privacy review | Before any confidential data |
+| Paid pilot | Verify that the hosting plan allows commercial use and that an outside tester can confirm signup and recover a password | Check actual plan and mail settings before inviting a client |
 
 ## Release order
 
 1. Use the integrated changes from PR #7 and confirm the current candidate SHA in Vercel. Keep the original main prototype separate.
 2. Configure preview-only environment values following the README. Keep Azure
    credentials on the server. Use manual entry if the pilot excludes OCR.
-3. Identify the Supabase project referenced by the currently deployed live app before any migrations. The project labeled Development is not isolated if the production frontend points to it. Use a different project for staging, configure this preview branch only, then run `supabase migration list --remote` and review `supabase db push --remote --dry-run` before applying in staging. Never copy customer data to staging. Record the deployed commit and test outcomes in the pull request.
+3. Identify the Supabase project referenced by the currently deployed live app before any migrations. The project labeled Development is not isolated if the production frontend points to it. Use the separate staging project with settings scoped to the preview. Its existing migration ledger uses application-time IDs; original repo version IDs are in the migration names. Compare ledger entries and actual schema before attempting a CLI push or repairing metadata. Do not replay migrations based on a numeric mismatch alone. Never copy customer data to staging. Record the deployed commit and test outcomes in the pull request.
 4. Keep real supplier publication off. Only promote a reviewed build after
    the checks above have passed and production approval has been given.
 
