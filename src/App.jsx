@@ -2161,7 +2161,7 @@ setOrganizationError('');
               <button type="button" onClick={() => setPendingPublish(null)} aria-label="Close publication review" className="p-2 rounded-lg text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">Will be published</div>
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">{t('Included in this local preview', 'البيانات المعروضة في هذه المعاينة المحلية')}</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <div><div className="text-slate-400 text-xs">Company</div><div className="text-white font-semibold">{pendingPublish.firmName}</div></div>
                 <div><div className="text-slate-400 text-xs">Location</div><div className="text-white">{pendingPublish.firmLocation}</div></div>
