@@ -82,6 +82,28 @@ Before an approved production rollout:
    working Vercel deployment. Leave additive database changes in place unless
    a separate database recovery plan is approved.
 
+## Verify a private-original export offline
+
+The database backup and a separate Storage export are both required. Retain
+original object keys under a dedicated export directory, and place the
+`documents` JSON and digest manifest **outside** that directory, in the same
+restricted, encrypted backup location. Never commit any of these files.
+Export only the `storage_path` and `size_bytes` fields for this check. Keep
+the Storage export and database snapshot in sync by coordinating the backup
+window. Do not discard untracked files or rewrite paths to make the check pass.
+
+```sh
+node scripts/check-private-originals.mjs seal exported-objects documents.json sha256.json
+node scripts/check-private-originals.mjs verify restored-objects documents.json sha256.json
+```
+
+Sealing checks that each documented key has exactly one file of the recorded
+size, that no untracked files are present, and that the export has no symlinks.
+Verification also detects changed file contents, even at the same size.
+Keep the digest manifest unmodified; these checks compare restored bytes to
+the export and do not by themselves prove the database restore or authorization.
+Confirm those with a signed-in synthetic restore drill before rollout.
+
 ## Signed-in staging checks on Dec 11
 
 - Created a synthetic workspace through the protected preview with a disposable staging owner. Saved invoice TV-QA-1211 at EGP 450, corrected it to EGP 475, and verified the corrected buyer and total after a reload. Confirmed deletion, then verified it was still absent after another reload.
