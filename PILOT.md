@@ -104,6 +104,29 @@ Keep the digest manifest unmodified; these checks compare restored bytes to
 the export and do not by themselves prove the database restore or authorization.
 Confirm those with a signed-in synthetic restore drill before rollout.
 
+### Restore acceptance: original accounts and tenant isolation
+
+1. In a disposable source, create two unrelated synthetic accounts and their
+   separate workspaces. Upload and link a synthetic invoice original as the
+   first account. Record the original Auth IDs, workspace memberships, and
+   fixture digest in the private drill notes.
+2. Following the [Supabase restore procedure](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore),
+   restore synthetic Auth accounts and application data into a clean isolated
+   target, preserving the user IDs referenced by memberships, invoices, and
+   uploads. Restore Storage bytes to the original object keys separately.
+   Never copy production accounts, signing secrets, or files into this drill.
+3. Point only a test deployment at the restored project. Use two new browser
+   sessions and sign in as the original synthetic accounts. Old sessions are
+   not evidence of recovery; [Supabase documents](https://supabase.com/kb/troubleshooting/migrating-auth-users-between-projects)
+   that a new signing key requires a fresh login.
+4. Verify each account sees its original workspace. The original invoice owner
+   must download matching bytes through TwinVault. The unrelated account must
+   not see the first workspace or get a signed download URL for the first
+   invoice's document. Do not use an admin or service role to pass this gate.
+5. Log only the tested build, source and target environment, pass/fail results,
+   and fixture checksum. Mark this a synthetic drill, not evidence that the
+   actual production backup has been restored.
+
 ## Signed-in staging checks on Dec 11
 
 - Created a synthetic workspace through the protected preview with a disposable staging owner. Saved invoice TV-QA-1211 at EGP 450, corrected it to EGP 475, and verified the corrected buyer and total after a reload. Confirmed deletion, then verified it was still absent after another reload.
