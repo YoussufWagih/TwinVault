@@ -22,27 +22,130 @@ schemas. It applies every migration in filename order. It also exercises the
 hosted Express handler with a simulated Supabase service. No live credentials
 are needed for these tests.
 
+## Verified deployment baseline
+
+- **Production, Dec 11:** the public app and health check returned HTTP 200; an unsigned workspace request returned HTTP 401 with `no-store`. The public JavaScript bundle points to TwinVault-Development, not the staging project. A read-only schema check there found no invoice-currency column, invoice-workflow RPC, workspace team RPC, or stock-reversal RPC. Do not promote the feature preview against that schema without reviewing the three pending migrations and the release plan.
+- **Protected preview, code candidate `81290cd`:** the separate staging database has 12 migrations and all four schema features checked above. The preview passed signed-out routing and sample contact-draft checks. Signed-in manual invoice and stock-reversal tests passed on Dec 11 (details below). Private original upload, linking, and retrieval passed on the protected preview; live OCR is not configured there. Forty local tests passed as well as lint and build.
+- **Test in this order:** manual invoice edits/deletion and stock receipts/reversals first, then private synthetic upload/retrieval, then live OCR. Azure is not configured for the protected preview. Do not block the manual workflow on Azure or test uploads with customer records.
+
 ## Before inviting a pilot client
 
 | Check | Expected result | Status |
 | --- | --- | --- |
-| Preview | Vercel serves the app, the health check returns JSON with configured true, and the sample stock demo loads | Verify on the preview |
-| Development database | Review the pending migrations, take a backup and apply through `202612100002_workspace_team.sql` in the dedicated development project | Pending authorized database rollout |
-| Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Awaiting development setup |
+| Preview | Vercel serves the app and same-origin API; the sample contact flow sends nothing | Passed on protected preview |
+| Development database | Review the pending migrations, take a backup and apply through `202612100004_reverse_stock_transactions.sql` in a dedicated staging project | All 12 applied in isolated staging; production rollout pending |
+| Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Owner sign-in and workspace creation passed in staging; extra hosted role checks pending |
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
-| Invoice | Upload a sample, review the suggested fields, save once, reopen and download the correct original. Confirm EGP and USD remain separate | Manual entry and SQL covered locally, hosted storage and Azure pending |
-| Stock | Receive 10 units, transfer 8, consume 6 to produce 3, sell 1. Confirm 2 raw units remain at each location and 2 finished units remain | Local SQL passed, hosted check pending |
-| Devices | Review Arabic and English sign-in, entry, downloads and stock on iPhone and desktop | Browser viewport tested, real device pending |
+| Invoice | Upload a sample, review the suggested fields, save once, reopen and download the correct original. Confirm EGP and USD remain separate | Manual create/edit/delete plus original upload/link/download passed in staging; Azure pending |
+| Stock | Receive 10 units, transfer 8, consume 6 to produce 3, sell 1. Confirm 2 raw units remain at each location and 2 finished units remain | Receipt/reversal passed in staging; hosted transfer, production and sale remain separate checks |
+| Devices | Review Arabic and English sign-in, entry, downloads and stock on iPhone and desktop. Test how the iPhone picker handles a High Efficiency photo | Browser viewport tested; real device pending |
 | Operations | Confirm monitoring, data retention, backup restoration and a rollback owner. Complete access and privacy review | Before any confidential data |
+| Paid pilot | Verify that the hosting plan allows commercial use and that an outside tester can confirm signup and recover a password | Check actual plan and mail settings before inviting a client |
 
 ## Release order
 
-1. Use the development branch and Dot's hosted API changes from PR #1.
-   Keep the original main prototype separate.
+1. Use the integrated changes from PR #7 and confirm the current candidate SHA in Vercel. Keep the original main prototype separate.
 2. Configure preview-only environment values following the README. Keep Azure
    credentials on the server. Use manual entry if the pilot excludes OCR.
-3. Review and apply the development database changes before testing the preview.
-   Record the deployed commit and test outcomes here or in the pull request.
+3. Identify the Supabase project referenced by the currently deployed live app before any migrations. The project labeled Development is not isolated if the production frontend points to it. Use the separate staging project with settings scoped to the preview. Its existing migration ledger uses application-time IDs; original repo version IDs are in the migration names. Compare ledger entries and actual schema before attempting a CLI push or repairing metadata. Do not replay migrations based on a numeric mismatch alone. Never copy customer data to staging. Record the deployed commit and test outcomes in the pull request.
 4. Keep real supplier publication off. Only promote a reviewed build after
    the checks above have passed and production approval has been given.
+
+
+## Production upgrade rehearsal
+
+`node --test server/test/production-upgrade.test.js` runs the nine existing
+migrations in a disposable database, creates a synthetic invoice with a linked
+original and posted stock, then applies only the three pending migrations. It
+checks that the prior data, permissions, ledger and old API write shapes remain
+compatible. It also reverses a receipt posted before the upgrade. This is not
+a test against production data or a recovery backup.
+
+Before an approved production rollout:
+
+1. Verify the live deployment, database target, and exact three pending
+   migrations. Record the existing deploy as the rollback target.
+2. Confirm there is a restorable database backup and a separate backup for
+   private original files. [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
+   exclude actual Storage files. Keep backups private and never copy live records
+   into staging. Reconcile the database's `documents.storage_path` references
+   against exported `private-invoices` object keys. Check counts and checksums,
+   then rehearse with a synthetic restore: a signed-in owner should download an
+   identical original, while another workspace must not be able to download it.
+3. Apply only the reviewed schema changes. Smoke-test the old app against the
+   upgraded schema first. Then build the approved commit for **Production** with
+   production-scoped settings. Do not repoint the live domain at the shared
+   staging preview or push the old prototype branch.
+4. Verify the live build uses the intended production Supabase project and
+   preserves private API auth. If the deployment fails, first restore the last
+   working Vercel deployment. Leave additive database changes in place unless
+   a separate database recovery plan is approved.
+
+## Verify a private-original export offline
+
+The database backup and a separate Storage export are both required. Retain
+original object keys under a dedicated export directory, and place the
+`documents` JSON and digest manifest **outside** that directory, in the same
+restricted, encrypted backup location. Never commit any of these files.
+Export only the `storage_path` and `size_bytes` fields for this check. Keep
+the Storage export and database snapshot in sync by coordinating the backup
+window. Do not discard untracked files or rewrite paths to make the check pass.
+
+```sh
+node scripts/check-private-originals.mjs seal exported-objects documents.json sha256.json
+node scripts/check-private-originals.mjs verify restored-objects documents.json sha256.json
+```
+
+Sealing checks that each documented key has exactly one file of the recorded
+size, that no untracked files are present, and that the export has no symlinks.
+Verification also detects changed file contents, even at the same size.
+Keep the digest manifest unmodified; these checks compare restored bytes to
+the export and do not by themselves prove the database restore or authorization.
+Confirm those with a signed-in synthetic restore drill before rollout.
+
+## Signed-in staging checks on Dec 11
+
+- Created a synthetic workspace through the protected preview with a disposable staging owner. Saved invoice TV-QA-1211 at EGP 450, corrected it to EGP 475, and verified the corrected buyer and total after a reload. Confirmed deletion, then verified it was still absent after another reload.
+- Recorded and posted a 10-unit purchase in the synthetic receiving location. Stock showed 10 units. Reversal restored zero stock, retained the original transaction as Reversed, and showed both +10 and −10 movements in Stock history.
+- The visible native file picker successfully uploaded a synthetic PNG to the private bucket. Used Enter manually to preselect and link it to invoice TV-QA-FILE-1211; the link persisted across reload and the UI did not allow deletion of the linked invoice. Downloaded the original from the invoice on code candidate `9cfa261` and verified its SHA-256 matched the uploaded bytes. The browser showed the expected missing OCR configuration message; then manual entry worked. Real iPhone picker/camera capture and live Azure extraction remain separate checks.
+- No production records, deployment, or database schema were changed.
+
+## Candidate checks for invoice corrections and contact
+
+Use two test accounts in separate workspaces. Verify that an owner or admin can
+edit and delete a synthetic manual invoice, a manager can only edit, and an
+employee cannot change either. Check that an attached source file prevents
+deletion and that stale edits do not overwrite newer changes. For stock, compare
+balances before the transaction and after its reversal, confirm the original and
+offsetting movements remain visible, and retry the reversal once. Keep the
+Public Index in sample mode: preview and copy all three contact drafts in English
+and Arabic, with no recipient and no actual emails sent.
+
+For live OCR, the [synthetic invoice fixture](docs/fixtures/synthetic-invoice.png)
+contains no real records. Expected: invoice TV-SAMPLE-1042, March 12, 2025,
+three line items (EGP 210.00, EGP 142.00, EGP 48.00), total EGP 400.00.
+Run extraction, review or correct the form, save once, reload and download the
+original. Compare the date and every row against the image. Confirm the header
+unit cost stays blank for multiple lines, and that correcting a line description
+updates the materials summary and persists. Compare the downloaded original
+against the fixture checksum; keep all test records in staging.
+
+Then check the [synthetic Arabic/EGP invoice](docs/fixtures/synthetic-ar-egp-invoice.png):
+TV-AR-1043, ١٣ مارس ٢٠٢٥ (2025-03-13), two lines (EGP 300.00 and 150.00),
+total EGP 450.00. Record whether the model or reviewer supplied the date,
+currency and totals. An absent or conflicting currency must remain blank
+until reviewed. Confirm the saved record and original retrieval separately.
+
+Read-only check of the full hosted routing surface:
+
+```sh
+TWINVAULT_SMOKE_ORIGIN=https://your-approved-preview.example node scripts/smoke-hosted.mjs
+```
+
+Optionally provide `TWINVAULT_SMOKE_TOKEN` as a short-lived synthetic test
+user session via environment variables, and `TWINVAULT_SMOKE_ORG` as that
+user's staging workspace UUID. The command makes GET requests only, rejects
+redirects, and logs check names only. Never paste a token into chat or a plain
+shell command that would save it in history. For a protected Vercel preview,
+use the signed-in browser rather than removing protection.
