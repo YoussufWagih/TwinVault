@@ -160,6 +160,17 @@ total EGP 450.00. Record whether the model or reviewer supplied the date,
 currency and totals. An absent or conflicting currency must remain blank
 until reviewed. Confirm the saved record and original retrieval separately.
 
+For the historical USD regression, use the fictional
+[dated USD scan](docs/fixtures/synthetic-usd-invoice.png) and the distinct
+[undated USD scan](docs/fixtures/synthetic-usd-no-date.png). Both total USD 755
+across Logo (1 × 500), Banner (2x6m, 2 × 45), and Poster (1x2m, 3 × 55).
+Record the extraction before editing: the dated scan should show 2030-06-02;
+the undated scan should not invent a date. Review the line descriptions and
+leave the invoice-level unit cost blank. Save both once, reload to confirm
+the date or its absence persists, verify USD and EGP are shown separately,
+and verify both originals. This separates extraction quality from form save
+behavior. Local mocked extraction is not an Azure service check.
+
 Read-only check of the full hosted routing surface:
 
 ```sh

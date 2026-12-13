@@ -148,3 +148,42 @@ test('a synthetic Azure response completes the extraction flow without saving an
   assert.equal(result.data.extraction.currencyCode, 'EGP');
   assert.equal(result.external, 2);
 });
+
+test('the synthetic USD layout preserves date, three prices and dimensions; a missing date stays blank', async (t) => {
+  for (const withDate of [true, false]) {
+    await t.test(withDate ? 'date printed' : 'date omitted', async (subtest) => {
+      const rows = [['Logo', 1, 500, 500], ['Banner (2x6m)', 2, 45, 90], ['Poster (1x2m)', 3, 55, 165]];
+      const result = await runExtraction(subtest, {
+        analyze: async (url) => {
+          if (url.pathname.endsWith(':analyze')) {
+            return new Response(null, { status: 202, headers: { 'operation-location': 'https://ocr.example.test/result' } });
+          }
+          return Response.json({
+            status: 'succeeded',
+            analyzeResult: { documents: [{ fields: {
+              InvoiceId: { valueString: withDate ? 'TV-USD-755' : 'TV-USD-756' },
+              ...(withDate ? { InvoiceDate: { content: '02 June, 2030' } } : {}),
+              InvoiceTotal: { valueCurrency: { amount: 755, currencyCode: 'USD' } },
+              Items: { valueArray: rows.map(([description, quantity, unitPrice, amount]) => ({
+                valueObject: {
+                  Description: { valueString: description },
+                  Quantity: { valueNumber: quantity },
+                  UnitPrice: { valueCurrency: { amount: unitPrice } },
+                  Amount: { valueCurrency: { amount } },
+                },
+              })) },
+            } }] },
+          });
+        },
+      });
+      assert.equal(result.code, 200);
+      const extraction = result.data.extraction;
+      assert.equal(extraction.invoiceDate, withDate ? '2030-06-02' : null);
+      assert.equal(extraction.currencyCode, 'USD');
+      assert.equal(extraction.netSpend, 755);
+      assert.equal(extraction.unitCost, null);
+      assert.deepEqual(extraction.lineItems.map(({ description, quantity, unitPrice, amount }) =>
+        [description, quantity, unitPrice, amount]), rows);
+    });
+  }
+});
