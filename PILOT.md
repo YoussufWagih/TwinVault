@@ -171,6 +171,25 @@ the date or its absence persists, verify USD and EGP are shown separately,
 and verify both originals. This separates extraction quality from form save
 behavior. Local mocked extraction is not an Azure service check.
 
+### Run the live scanner and phone checks separately
+
+- For Azure, first verify the existing resource's current tier and the two
+  server-only variable names in the feature branch's Preview configuration.
+  Use only approved preview credentials. A new deployment is required after
+  changing variables; the app health route is not proof of live extraction.
+  Run the four synthetic fixtures one at a time to avoid Azure Free-tier
+  throttling. Record recognition errors separately from a rate limit or an
+  absent configuration. If using Azure's Studio, label its result as a model
+  check, not a TwinVault integration pass.
+- In Safari on a real iPhone, use a non-sensitive Photo Library test image with
+  the current camera settings. After selecting it, press **Upload file** and
+  check the stored type, size, and original download. A successful selection is
+  not a successful upload. A successful JPEG upload is not native HEIC support.
+  If native HEIF is rejected, test an isolated prototype of the exact native
+  format across picker, API, private storage, download, and Azure before
+  choosing whether conversion is needed. The Files document scanner is a PDF
+  fallback for paper, not a substitute for the Photo Library check.
+
 Read-only check of the full hosted routing surface:
 
 ```sh
