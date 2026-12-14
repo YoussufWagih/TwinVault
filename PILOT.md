@@ -38,7 +38,7 @@ are needed for these tests.
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
 | Invoice | Upload a sample, review the suggested fields, save once, reopen and download the correct original. Confirm EGP and USD remain separate | Manual create/edit/delete plus original upload/link/download passed in staging; Azure pending |
-| Stock | Receive 10 units, transfer 8, consume 6 to produce 3, sell 1. Confirm 2 raw units remain at each location and 2 finished units remain | Receipt/reversal passed in staging; hosted transfer, production and sale remain separate checks |
+| Stock | Receive 10 units, transfer 8, consume 6 to produce 3, sell 1. Confirm 2 raw units remain at each location and 2 finished units remain | Receipt/reversal and the full two-location cycle passed in staging |
 | Devices | Review Arabic and English sign-in, entry, downloads and stock on iPhone and desktop. Test how the iPhone picker handles a High Efficiency photo | Browser viewport tested; real device pending |
 | Operations | Confirm monitoring, data retention, backup restoration and a rollback owner. Complete access and privacy review | Before any confidential data |
 | Paid pilot | Verify that the hosting plan allows commercial use and that an outside tester can confirm signup and recover a password | Check actual plan and mail settings before inviting a client |
@@ -133,6 +133,19 @@ Confirm those with a signed-in synthetic restore drill before rollout.
 - Recorded and posted a 10-unit purchase in the synthetic receiving location. Stock showed 10 units. Reversal restored zero stock, retained the original transaction as Reversed, and showed both +10 and −10 movements in Stock history.
 - The visible native file picker successfully uploaded a synthetic PNG to the private bucket. Used Enter manually to preselect and link it to invoice TV-QA-FILE-1211; the link persisted across reload and the UI did not allow deletion of the linked invoice. Downloaded the original from the invoice on code candidate `9cfa261` and verified its SHA-256 matched the uploaded bytes. The browser showed the expected missing OCR configuration message; then manual entry worked. Real iPhone picker/camera capture and live Azure extraction remain separate checks.
 - No production records, deployment, or database schema were changed.
+
+## Signed-in staging checks on Dec 14
+
+- On candidate `e60a4ab`, posted a synthetic ten-plate receipt at Receiving,
+  transferred eight plates to Production, consumed six there to make three
+  finished sets, and dispatched one set. After reload, there were two plates
+  at each location and two sets at Production. The sale and all six stock
+  movements remained visible. Recording a separate invoice did not change stock.
+- Saved a synthetic invoice with a unique Arabic/English term only in a line
+  description. Searching the Arabic-Indic invoice ID and the mixed-language
+  line term each returned only that invoice. This verifies loaded invoices,
+  not whole-archive search. The signed-out public search is a separate check.
+- No production data, configuration, or deployment was changed.
 
 ## Candidate checks for invoice corrections and contact
 
