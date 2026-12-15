@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PDFDocument } from 'pdf-lib';
 import ocrRouter, { normalizeInvoiceCurrency, normalizeInvoiceDate } from '../src/routes/invoice-ocr.js';
 
 test('keeps valid ISO invoice dates in YYYY-MM-DD format', () => {
@@ -54,7 +56,11 @@ test('recognizes EGP from explicit OCR currency fields but rejects ambiguity', (
   assert.equal(normalizeInvoiceCurrency({ InvoiceTotal: { content: '450.00' }, VendorName: { content: 'EGP Supplies' } }), null);
 });
 
-const runExtraction = async (t, { reportedSize, fileSize, limit, analyze } = {}) => {
+const png = await readFile(new URL('../../docs/fixtures/synthetic-invoice.png', import.meta.url));
+
+const runExtraction = async (t, {
+  reportedSize, fileSize, limit, analyze, bytes = png, contentType = 'image/png',
+} = {}) => {
   t.mock.property(process, 'env', {
     ...process.env,
     AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: 'https://ocr.example.test',
@@ -71,13 +77,14 @@ const runExtraction = async (t, { reportedSize, fileSize, limit, analyze } = {})
     supabase: {
       from: () => ({
         select: () => ({ eq: () => ({ single: async () => ({
-          data: { id: 'test-document', size_bytes: reportedSize ?? 20, content_type: 'application/pdf', storage_path: 'synthetic' },
+          data: { id: 'test-document', size_bytes: reportedSize ?? bytes.length, content_type: contentType, storage_path: 'synthetic' },
         }) }) }),
       }),
       storage: {
         from: () => ({ download: async () => {
           storageReads += 1;
-          return { data: new Blob([new Uint8Array(fileSize ?? 20)]) };
+          const content = fileSize == null ? bytes : Buffer.concat([bytes], fileSize);
+          return { data: new Blob([content]) };
         } }),
       },
     },
@@ -133,7 +140,7 @@ test('a synthetic Azure response completes the extraction flow without saving an
       assert.equal(url.pathname, '/result');
       return Response.json({
         status: 'succeeded',
-        analyzeResult: { documents: [{ fields: {
+        analyzeResult: { pages: [{ pageNumber: 1 }], documents: [{ fields: {
           InvoiceId: { valueString: 'TV-QA-FIXTURE' },
           InvoiceDate: { content: '١٣ مارس ٢٠٢٥' },
           InvoiceTotal: { valueCurrency: { amount: 450, currencyCode: 'EGP' } },
@@ -160,7 +167,7 @@ test('the synthetic USD layout preserves date, three prices and dimensions; a mi
           }
           return Response.json({
             status: 'succeeded',
-            analyzeResult: { documents: [{ fields: {
+            analyzeResult: { pages: [{ pageNumber: 1 }], documents: [{ fields: {
               InvoiceId: { valueString: withDate ? 'TV-USD-755' : 'TV-USD-756' },
               ...(withDate ? { InvoiceDate: { content: '02 June, 2030' } } : {}),
               InvoiceTotal: { valueCurrency: { amount: 755, currencyCode: 'USD' } },
@@ -186,4 +193,84 @@ test('the synthetic USD layout preserves date, three prices and dimensions; a mi
         [description, quantity, unitPrice, amount]), rows);
     });
   }
+});
+
+async function invoicePdf(amounts) {
+  const pdf = await PDFDocument.create();
+  amounts.forEach((amount, index) => {
+    const page = pdf.addPage();
+    page.drawText(`Synthetic invoice - line ${index + 1}: EGP ${amount}`, { x: 30, y: 700 });
+  });
+  return pdf.save();
+}
+
+const mockPdfAnalysis = (pageNumbers) => async (url) => {
+  if (url.pathname.endsWith(':analyze')) {
+    return new Response(null, {
+      status: 202, headers: { 'operation-location': 'https://ocr.example.test/result' },
+    });
+  }
+  return Response.json({
+    status: 'succeeded',
+    analyzeResult: {
+      pages: pageNumbers.map(pageNumber => ({ pageNumber })),
+      documents: [{ fields: {
+        Items: { valueArray: [300, 150].map(amount => ({
+          valueObject: { Amount: { valueCurrency: { amount, currencyCode: 'EGP' } } },
+        })) },
+      } }],
+    },
+  });
+};
+
+test('keeps a three-page PDF available for manual entry without calling Azure', async (t) => {
+  const result = await runExtraction(t, {
+    bytes: await invoicePdf([300, 150, 50]), contentType: 'application/pdf',
+  });
+  assert.equal(result.code, 422);
+  assert.equal(result.data.code, 'OCR_PDF_PAGE_LIMIT');
+  assert.match(result.data.error, /original is still saved.*Enter manually/);
+  assert.equal(result.data.extraction, undefined);
+  assert.equal(result.storageReads, 1);
+  assert.equal(result.external, 0);
+});
+
+test('rejects an unreadable PDF and a PDF mislabeled as PNG', async (t) => {
+  for (const [bytes, contentType, code] of [
+    [Buffer.from('%PDF-1.7\n'), 'application/pdf', 'OCR_PDF_UNREADABLE'],
+    [await invoicePdf([300, 150, 50]), 'image/png', 'OCR_IMAGE_FORMAT'],
+  ]) {
+    await t.test(code, async (subtest) => {
+      const result = await runExtraction(subtest, { bytes, contentType });
+      assert.equal(result.code, 422);
+      assert.equal(result.data.code, code);
+      assert.equal(result.data.extraction, undefined);
+      assert.equal(result.external, 0);
+    });
+  }
+});
+
+test('does not return suggestions for incomplete Azure PDF results', async (t) => {
+  const bytes = await invoicePdf([300, 150]);
+  for (const pages of [[], [1], [1, 1], [1, 3]]) {
+    await t.test(`received pages ${JSON.stringify(pages)}`, async (subtest) => {
+      const result = await runExtraction(subtest, {
+        bytes, contentType: 'application/pdf', analyze: mockPdfAnalysis(pages),
+      });
+      assert.equal(result.code, 422);
+      assert.equal(result.data.code, 'OCR_INCOMPLETE');
+      assert.equal(result.data.extraction, undefined);
+      assert.equal(result.external, 2);
+    });
+  }
+});
+
+test('returns a two-page PDF suggestion only when Azure confirms both pages', async (t) => {
+  const result = await runExtraction(t, {
+    bytes: await invoicePdf([300, 150]), contentType: 'application/pdf',
+    analyze: mockPdfAnalysis([1, 2]),
+  });
+  assert.equal(result.code, 200);
+  assert.equal(result.data.extraction.netSpend, 450);
+  assert.equal(result.data.extraction.lineItems.length, 2);
 });

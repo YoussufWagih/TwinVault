@@ -651,7 +651,15 @@ setOrganizationError('');
       setInvoiceFormError('');
       setShowInvoiceForm(true);
     } catch (error) {
-      setDocumentOcrError(error.message || t('Could not extract this invoice.', 'تعذر استخراج بيانات هذه الفاتورة.'));
+      const arabicOcrFallback = {
+        OCR_PDF_UNREADABLE: 'تعذر التحقق من عدد صفحات ملف PDF.',
+        OCR_PDF_PAGE_LIMIT: 'يدعم استخراج البيانات تلقائيًا ملفات PDF حتى صفحتين فقط.',
+        OCR_IMAGE_FORMAT: 'لا يتطابق الملف المحفوظ مع تنسيق الصورة.',
+        OCR_INCOMPLETE: 'تعذر التحقق من قراءة جميع الصفحات.',
+      }[error.code];
+      setDocumentOcrError(isArabic && arabicOcrFallback
+        ? `${arabicOcrFallback} لا يزال الملف الأصلي محفوظًا. اختر إدخال يدوي لربطه بالفاتورة.`
+        : (error.message || t('Could not extract this invoice.', 'تعذر استخراج بيانات هذه الفاتورة.')));
     } finally {
       setOcrBusyDocumentId(null);
     }

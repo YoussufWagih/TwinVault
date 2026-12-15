@@ -1,5 +1,6 @@
 import { lineAmount, lineTotal } from '../../../shared/invoice.js';
 import { Router } from 'express';
+import { PDFDocument } from 'pdf-lib';
 import { z } from 'zod';
 
 const router = Router();
@@ -7,6 +8,10 @@ const bucket = 'private-invoices';
 // The currently used Azure F0 tier accepts up to 4 MiB per analysis.
 // Private archival storage has a separate, larger limit.
 const defaultOcrMaxMiB = 4;
+// Azure F0 silently processes only the first two pages of larger PDFs.
+const maxOcrPdfPages = 2;
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+const jpegSignature = Buffer.from('ffd8ff', 'hex');
 const archiveMaxMiB = 25;
 const bytesPerMiB = 1024 * 1024;
 
@@ -215,6 +220,30 @@ router.post('/:documentId/extract', async (req, res, next) => {
     if (file.size > maxBytes) return rejectLargeFile();
     const bytes = Buffer.from(await file.arrayBuffer());
     if (bytes.byteLength > maxBytes) return rejectLargeFile();
+    const manualEntry = (code, error) => res.status(422).json({
+      code,
+      error: `${error} Your original is still saved. Choose Enter manually to link it to the invoice.`,
+    });
+
+    let expectedPages = 1;
+    if (document.content_type === 'application/pdf') {
+      try {
+        const pdf = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true });
+        expectedPages = pdf.getPageCount();
+      } catch {
+        return manualEntry('OCR_PDF_UNREADABLE', 'The PDF page count could not be verified.');
+      }
+      if (!expectedPages) return manualEntry('OCR_PDF_UNREADABLE', 'The PDF page count could not be verified.');
+      if (expectedPages > maxOcrPdfPages) {
+        return manualEntry('OCR_PDF_PAGE_LIMIT', `Automatic extraction supports PDFs of up to ${maxOcrPdfPages} pages.`);
+      }
+    } else {
+      const signature = document.content_type === 'image/png' ? pngSignature : jpegSignature;
+      if (!bytes.subarray(0, signature.length).equals(signature)) {
+        return manualEntry('OCR_IMAGE_FORMAT', 'The saved file does not match its image format.');
+      }
+    }
+
     const analyzeUrl = new URL(
       `/documentintelligence/documentModels/prebuilt-invoice:analyze?api-version=${apiVersion}`,
       `${endpoint}/`
@@ -274,6 +303,15 @@ router.post('/:documentId/extract', async (req, res, next) => {
 
     if (analysis?.status !== 'succeeded' || !analysis.analyzeResult) {
       return res.status(504).json({ error: 'Invoice extraction took too long. Please try again.' });
+    }
+
+    // Reject before normalizing: even the browser must not see partial rows,
+    // since it can calculate a total from the returned line items.
+    const pages = analysis.analyzeResult.pages;
+    const pageNumbers = new Set(Array.isArray(pages) ? pages.map(page => page?.pageNumber) : []);
+    if (!Array.isArray(pages) || pages.length !== expectedPages ||
+      Array.from({ length: expectedPages }, (_, i) => i + 1).some(page => !pageNumbers.has(page))) {
+      return manualEntry('OCR_INCOMPLETE', 'Automatic extraction could not verify that it read every page.');
     }
 
     return res.json({

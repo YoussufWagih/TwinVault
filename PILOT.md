@@ -198,6 +198,18 @@ the date or its absence persists, verify USD and EGP are shown separately,
 and verify both originals. This separates extraction quality from form save
 behavior. Local mocked extraction is not an Azure service check.
 
+### PDF coverage and manual fallback
+
+[Azure Document Intelligence Free](https://learn.microsoft.com/azure/ai-services/document-intelligence/service-limits?view=doc-intel-4.0.0)
+processes only the first two pages. The app keeps the full PDF privately,
+but offers automatic extraction only for PDFs with up to two verifiable
+pages. If the provider does not confirm every page, the app does not show
+any suggested fields or totals. Use **Enter manually** to link the intact
+original. In staging, check a fictional three-page PDF with an extra line
+on page three: upload and download should preserve all pages, and **Extract
+data** should explain the limit without prefilling the invoice. Verify a
+two-page fixture with the configured Azure resource separately.
+
 ### Run the live scanner and phone checks separately
 
 - For Azure, first verify the existing resource's current tier and the two
