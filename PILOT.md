@@ -33,7 +33,7 @@ are needed for these tests.
 | Check | Expected result | Status |
 | --- | --- | --- |
 | Preview | Vercel serves the app and same-origin API; the sample contact flow sends nothing | Passed on protected preview |
-| Development database | Review the pending migrations, take a backup and apply through `202612150001_scope_invoice_number_by_supplier.sql` in a dedicated staging project | First 12 applied in isolated staging; invoice-number migration and production rollout pending |
+| Development database | Review the pending migrations, take a backup and apply through `202612150001_scope_invoice_number_by_supplier.sql` in a dedicated staging project | All 13 applied in isolated staging; production rollout pending |
 | Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Owner sign-in and workspace creation passed in staging; extra hosted role checks pending |
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
@@ -155,8 +155,10 @@ that number for different suppliers and keeps it unchanged on screen. Same
 number and normalized supplier name still conflicts. Unknown issuers retain a
 separate one-per-number rule; this is name-based duplicate detection, not
 verified issuer identity. An already-linked original still cannot be linked
-again. After controlled staging migration, verify both cards open the right
-invoice and editing either affects only its own database ID. Do not deploy
+again. After applying the migration to isolated staging, both invoices retained
+000001 and opened the correct supplier details. A third entry with the same
+supplier and different capitalization/spacing was rejected. Local tests
+also verify that editing one invoice leaves the other unchanged. Do not deploy
 the migration to production before recovery checks and release approval.
 
 ## Candidate checks for invoice corrections and contact
