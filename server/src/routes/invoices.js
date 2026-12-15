@@ -172,7 +172,9 @@ async function saveInvoice(req, res, next, invoiceId) {
     // non-sensitive conflict instead of an opaque server error.
     if (error?.code === '23505') {
       return res.status(409).json({
-        error: 'An invoice with this invoice number already exists in this workspace.',
+        error: error.message?.includes('invoices_org_supplier_invoice_number_uidx')
+          ? 'An invoice with this number and supplier already exists in this workspace.'
+          : 'An invoice with this invoice number already exists in this workspace.',
       });
     }
     return next(error);

@@ -59,6 +59,23 @@ test('saving an invoice links its file and refuses a second link without a parti
   assert.equal(await scalar("select count(*)::int from invoices where invoice_number='TWO'"), 0);
 });
 
+test('the printed invoice number can repeat across suppliers but not for the same normalized issuer', async () => {
+  await signIn(owner);
+  const save = supplier => scalar(`insert into invoices (organization_id, invoice_number, supplier_name)
+    values ($1, '000001', $2) returning id`, org, supplier);
+  const first = await save('QA Backing Plates');
+  const second = await save('QA Packaging');
+  assert.notEqual(first, second);
+  await assert.rejects(save(' qa  backing plates  '), { code: '23505' });
+  const unknown = await save(null);
+  await assert.rejects(save('   '), { code: '23505' });
+  assert.equal(await scalar("select count(*)::int from invoices where organization_id=$1 and invoice_number='000001'", org), 3);
+  await assert.rejects(db.query("update invoices set supplier_name='QA Packaging' where id=$1", [unknown]), { code: '23505' });
+  await db.query("update invoices set buyer_name='Corrected Buyer' where id=$1", [second]);
+  assert.equal(await scalar("select buyer_name from invoices where id=$1", first), null);
+  assert.equal(await scalar("select buyer_name from invoices where id=$1", second), 'Corrected Buyer');
+});
+
 test('verified invitee joins, changes roles and can be suspended and restored', async () => {
   await signIn(owner);
   const manage = (action, id, role) => scalar('select manage_workspace_team($1,$2,$3,$4,$5)',

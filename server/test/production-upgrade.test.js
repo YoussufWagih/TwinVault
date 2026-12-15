@@ -8,9 +8,10 @@ const releaseMigrations = [
   '202612100001_invoice_workflow.sql',
   '202612100002_workspace_team.sql',
   '202612100004_reverse_stock_transactions.sql',
+  '202612150001_scope_invoice_number_by_supplier.sql',
 ];
 
-test('the three release migrations preserve populated baseline invoices, source files and stock', async (t) => {
+test('the release migrations preserve populated baseline invoices, source files and stock', async (t) => {
   // This test is deliberately local and cannot connect to Supabase.
   const db = new PGlite({ extensions: { pgcrypto } });
   t.after(() => db.close());

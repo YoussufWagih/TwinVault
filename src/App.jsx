@@ -1402,14 +1402,17 @@ setOrganizationError('');
                   ) : (
                     filteredPrivateRecords.map((rec) => (
                       <tr
-                        key={rec.id}
+                        key={rec.dbId}
                         onClick={() => {
                           setSelectedRecord(rec);
                           setSyncFeedback(null);
                         }}
                         className="hover:bg-slate-800/50 transition-colors cursor-pointer"
                       >
-                        <td className="py-3.5 px-4 font-mono text-xs text-indigo-300 font-semibold">{rec.id}</td>
+                        <td className="py-3.5 px-4 text-xs">
+                          <div className="font-mono font-semibold text-indigo-300">{rec.id}</div>
+                          <div className="mt-1 text-slate-300">{rec.firmName || t('Supplier not recorded', 'المورد غير مسجل')}</div>
+                        </td>
                         <td className="py-3.5 px-4 text-slate-300 text-xs">{rec.date}</td>
                         <td className="py-3.5 px-4 font-medium text-white">{rec.buyer}</td>
                         <td className="py-3.5 px-4 text-slate-300">

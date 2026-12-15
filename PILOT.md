@@ -24,7 +24,7 @@ are needed for these tests.
 
 ## Verified deployment baseline
 
-- **Production, Dec 11:** the public app and health check returned HTTP 200; an unsigned workspace request returned HTTP 401 with `no-store`. The public JavaScript bundle points to TwinVault-Development, not the staging project. A read-only schema check there found no invoice-currency column, invoice-workflow RPC, workspace team RPC, or stock-reversal RPC. Do not promote the feature preview against that schema without reviewing the three pending migrations and the release plan.
+- **Production, Dec 11:** the public app and health check returned HTTP 200; an unsigned workspace request returned HTTP 401 with `no-store`. The public JavaScript bundle points to TwinVault-Development, not the staging project. A read-only schema check there found no invoice-currency column, invoice-workflow RPC, workspace team RPC, or stock-reversal RPC. Do not promote the feature preview against that schema without reviewing the four pending migrations and the release plan.
 - **Protected preview, code candidate `81290cd`:** the separate staging database has 12 migrations and all four schema features checked above. The preview passed signed-out routing and sample contact-draft checks. Signed-in manual invoice and stock-reversal tests passed on Dec 11 (details below). Private original upload, linking, and retrieval passed on the protected preview; live OCR is not configured there. Forty local tests passed as well as lint and build.
 - **Test in this order:** manual invoice edits/deletion and stock receipts/reversals first, then private synthetic upload/retrieval, then live OCR. Azure is not configured for the protected preview. Do not block the manual workflow on Azure or test uploads with customer records.
 
@@ -33,7 +33,7 @@ are needed for these tests.
 | Check | Expected result | Status |
 | --- | --- | --- |
 | Preview | Vercel serves the app and same-origin API; the sample contact flow sends nothing | Passed on protected preview |
-| Development database | Review the pending migrations, take a backup and apply through `202612100004_reverse_stock_transactions.sql` in a dedicated staging project | All 12 applied in isolated staging; production rollout pending |
+| Development database | Review the pending migrations, take a backup and apply through `202612150001_scope_invoice_number_by_supplier.sql` in a dedicated staging project | First 12 applied in isolated staging; invoice-number migration and production rollout pending |
 | Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Owner sign-in and workspace creation passed in staging; extra hosted role checks pending |
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
@@ -57,14 +57,14 @@ are needed for these tests.
 
 `node --test server/test/production-upgrade.test.js` runs the nine existing
 migrations in a disposable database, creates a synthetic invoice with a linked
-original and posted stock, then applies only the three pending migrations. It
+original and posted stock, then applies only the four pending migrations. It
 checks that the prior data, permissions, ledger and old API write shapes remain
 compatible. It also reverses a receipt posted before the upgrade. This is not
 a test against production data or a recovery backup.
 
 Before an approved production rollout:
 
-1. Verify the live deployment, database target, and exact three pending
+1. Verify the live deployment, database target, and exact four pending
    migrations. Record the existing deploy as the rollback target.
 2. Confirm there is a restorable database backup and a separate backup for
    private original files. [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
@@ -146,6 +146,18 @@ Confirm those with a signed-in synthetic restore drill before rollout.
   line term each returned only that invoice. This verifies loaded invoices,
   not whole-archive search. The signed-out public search is a separate check.
 - No production data, configuration, or deployment was changed.
+
+## Invoice numbers from multiple suppliers
+
+The staged workspace reproduced a conflict when QA Backing Plates and QA
+Packaging both used printed number 000001. The candidate migration permits
+that number for different suppliers and keeps it unchanged on screen. Same
+number and normalized supplier name still conflicts. Unknown issuers retain a
+separate one-per-number rule; this is name-based duplicate detection, not
+verified issuer identity. An already-linked original still cannot be linked
+again. After controlled staging migration, verify both cards open the right
+invoice and editing either affects only its own database ID. Do not deploy
+the migration to production before recovery checks and release approval.
 
 ## Candidate checks for invoice corrections and contact
 
