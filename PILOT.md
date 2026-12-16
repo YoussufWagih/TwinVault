@@ -24,7 +24,7 @@ are needed for these tests.
 
 ## Verified deployment baseline
 
-- **Production, Dec 11:** the public app and health check returned HTTP 200; an unsigned workspace request returned HTTP 401 with `no-store`. The public JavaScript bundle points to TwinVault-Development, not the staging project. A read-only schema check there found no invoice-currency column, invoice-workflow RPC, workspace team RPC, or stock-reversal RPC. Do not promote the feature preview against that schema without reviewing the four pending migrations and the release plan.
+- **Production, Dec 11:** the public app and health check returned HTTP 200; an unsigned workspace request returned HTTP 401 with `no-store`. The public JavaScript bundle points to TwinVault-Development, not the staging project. A read-only schema check there found no invoice-currency column, invoice-workflow RPC, workspace team RPC, or stock-reversal RPC. Do not promote the feature preview against that schema without reviewing the five pending migrations and the release plan.
 - **Protected preview, code candidate `81290cd`:** the separate staging database has 12 migrations and all four schema features checked above. The preview passed signed-out routing and sample contact-draft checks. Signed-in manual invoice and stock-reversal tests passed on Dec 11 (details below). Private original upload, linking, and retrieval passed on the protected preview; live OCR is not configured there. Forty local tests passed as well as lint and build.
 - **Test in this order:** manual invoice edits/deletion and stock receipts/reversals first, then private synthetic upload/retrieval, then live OCR. Azure is not configured for the protected preview. Do not block the manual workflow on Azure or test uploads with customer records.
 
@@ -33,7 +33,7 @@ are needed for these tests.
 | Check | Expected result | Status |
 | --- | --- | --- |
 | Preview | Vercel serves the app and same-origin API; the sample contact flow sends nothing | Passed on protected preview |
-| Development database | Review the pending migrations, take a backup and apply through `202612150001_scope_invoice_number_by_supplier.sql` in a dedicated staging project | All 13 applied in isolated staging; production rollout pending |
+| Development database | Review the pending migrations, take a backup and apply through `202612160001_opening_stock.sql` in a dedicated staging project | All 14 applied in isolated staging; production rollout pending |
 | Access | Run the existing Supabase database tests. Confirm the owner and employee see the intended workspace with synthetic records | Owner sign-in and workspace creation passed in staging; extra hosted role checks pending |
 | Team | Invite a verified test account, join, switch organizations, change role, suspend and restore | Local SQL covered, hosted check pending |
 | Recovery | Open a Supabase recovery email in a fresh browser, set a new password, then sign in with it | Requires redirect allowlist and email delivery |
@@ -57,14 +57,14 @@ are needed for these tests.
 
 `node --test server/test/production-upgrade.test.js` runs the nine existing
 migrations in a disposable database, creates a synthetic invoice with a linked
-original and posted stock, then applies only the four pending migrations. It
+original and posted stock, then applies only the five pending migrations. It
 checks that the prior data, permissions, ledger and old API write shapes remain
 compatible. It also reverses a receipt posted before the upgrade. This is not
 a test against production data or a recovery backup.
 
 Before an approved production rollout:
 
-1. Verify the live deployment, database target, and exact four pending
+1. Verify the live deployment, database target, and exact five pending
    migrations. Record the existing deploy as the rollback target.
 2. Confirm there is a restorable database backup and a separate backup for
    private original files. [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
@@ -241,3 +241,17 @@ user's staging workspace UUID. The command makes GET requests only, rejects
 redirects, and logs check names only. Never paste a token into chat or a plain
 shell command that would save it in history. For a protected Vercel preview,
 use the signed-in browser rather than removing protection.
+
+
+### Start with stock the factory already owns
+
+Use an isolated test workspace and an owner or manager. Create a fictional
+item and two locations. Record 24 units at Main and 8 at Overflow with
+**Opening stock**. No supplier, price, or purchase should appear. Check
+that the signed-in balances and ledger survive reload, an employee cannot
+post the count, and duplicate counts or a warehouse from another company
+are rejected. Then receive 6 at Main, transfer 5 to Overflow and sell 4
+from Overflow: both balances should end at 25 and 9 respectively.
+A mistaken count can be reversed and replaced only if no other
+movement has happened for that item at that location. This is not a
+general cycle-count or inventory-valuation feature.

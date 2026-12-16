@@ -206,6 +206,32 @@ router.get('/transactions', async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+router.post('/opening-stock', async (req, res, next) => {
+  const parsed = z.strictObject({
+    organizationId: organizationIdSchema,
+    itemId: z.string().uuid(),
+    locationId: z.string().uuid(),
+    quantity: z.number().finite().min(0.0001).max(999999999.9999),
+  }).safeParse(req.body);
+  if (!parsed.success) return sendValidationError(res, parsed, 'Invalid opening stock count.');
+  const input = parsed.data;
+  try {
+    const { data, error } = await req.supabase.rpc('record_opening_stock', {
+      input_organization_id: input.organizationId,
+      input_item_id: input.itemId,
+      input_location_id: input.locationId,
+      input_quantity: input.quantity,
+    });
+    if (error?.code === '42501') return res.status(403).json({ error: 'Only inventory managers can record opening stock.' });
+    if (error?.code === '23505') return res.status(409).json({
+      code: 'OPENING_STOCK_EXISTS', error: 'This item already has stock history at that location.',
+    });
+    if (error?.code === '22023') return res.status(400).json({ error: error.message });
+    if (error) throw error;
+    return res.status(201).json({ transactionId: data, status: 'posted' });
+  } catch (error) { return next(error); }
+});
+
 router.post('/transactions', async (req, res, next) => {
   const parsed = transactionSchema.safeParse(req.body);
   if (!parsed.success) return sendValidationError(res, parsed, 'Invalid transaction data.');

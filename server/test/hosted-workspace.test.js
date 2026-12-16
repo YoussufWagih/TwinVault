@@ -35,6 +35,20 @@ const supabase = createServer((req, res) => {
     const index = url.searchParams.has('or') ? 2 : 0;
     return res.end(JSON.stringify(tieIds.slice(index).map(id => ({ id, [field]: value }))));
   }
+  if (url.pathname === '/rest/v1/rpc/record_opening_stock') {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      const input = JSON.parse(body);
+      assert.deepEqual(input, {
+        input_organization_id: organization.id, input_item_id: tieIds[0],
+        input_location_id: tieIds[1], input_quantity: 5,
+      });
+      res.end(JSON.stringify(tieIds[2]));
+    });
+    return;
+  }
   if (url.pathname === '/rest/v1/rpc/create_organization_for_current_user') {
     return res.end(JSON.stringify(organization.id));
   }
@@ -148,3 +162,18 @@ for (const { kind, field, date } of [
     assert.equal(historyRequests.length, count);
   });
 }
+
+
+test('opening stock uses the signed-in Vercel route and rejects financial fields', async () => {
+  const url = `${base}/api/twinvault?__twinvault_route=/api/v1/inventory/opening-stock`;
+  const payload = { organizationId: organization.id, itemId: tieIds[0], locationId: tieIds[1], quantity: 5 };
+  const submit = (body, headers) => fetch(url, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+  });
+  assert.equal((await submit(payload)).status, 401);
+  const auth = { authorization: `Bearer ${token}` };
+  assert.equal((await submit({ ...payload, unitPrice: 1 }, auth)).status, 400);
+  const response = await submit(payload, auth);
+  assert.equal(response.status, 201);
+  assert.deepEqual(await response.json(), { transactionId: tieIds[2], status: 'posted' });
+});

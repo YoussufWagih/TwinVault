@@ -9,6 +9,7 @@ const releaseMigrations = [
   '202612100002_workspace_team.sql',
   '202612100004_reverse_stock_transactions.sql',
   '202612150001_scope_invoice_number_by_supplier.sql',
+  '202612160001_opening_stock.sql',
 ];
 
 test('the release migrations preserve populated baseline invoices, source files and stock', async (t) => {

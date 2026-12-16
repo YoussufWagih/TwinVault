@@ -31,6 +31,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, canPos
   const [itemForm, setItemForm] = useState({ name: '', sku: '', itemType: 'raw_material', baseUnit: 'pcs', reorderLevel: '0' });
   const [partnerForm, setPartnerForm] = useState({ name: '', partnerType: 'supplier', phone: '', email: '' });
   const [locationForm, setLocationForm] = useState({ name: '', locationType: 'warehouse', address: '' });
+  const [opening, setOpening] = useState({ itemId: '', locationId: '', quantity: '' });
   const [txLines, setTxLines] = useState([{ itemId: '', quantity: '1', unitPrice: '' }]);
   const [txForm, setTxForm] = useState(() => ({
     transactionType: 'purchase', transactionDate: localDate(),
@@ -271,9 +272,31 @@ export default function InventoryWorkspace({ accessToken, organizationId, canPos
     finally { setBusy(false); }
   };
 
+  const recordOpening = async (event) => {
+    event.preventDefault();
+    if (busy || !canPost) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest('/api/v1/inventory/opening-stock', {
+        method: 'POST', accessToken,
+        body: { organizationId, itemId: opening.itemId, locationId: opening.locationId, quantity: Number(opening.quantity) },
+      });
+      setOpening({ itemId: '', locationId: '', quantity: '' });
+      setNotice(t('Opening stock recorded. No purchase was created.', 'تم تسجيل المخزون الافتتاحي دون إنشاء عملية شراء.'));
+      load();
+    } catch (e) {
+      setError(e.code === 'OPENING_STOCK_EXISTS'
+        ? t('This item already has stock history at that location.', 'لهذا الصنف سجل مخزون في هذا الموقع بالفعل.')
+        : (e.message || t('Could not record opening stock.', 'تعذر تسجيل المخزون الافتتاحي.')));
+    } finally { setBusy(false); }
+  };
+
   const tabs = [
     ['overview', Boxes, t('Overview', 'نظرة عامة')],
     ['transactions', ArrowLeftRight, t('Transactions', 'المعاملات')],
+    ...(canPost ? [['opening', PackagePlus, t('Opening stock', 'المخزون الافتتاحي')]] : []),
     ...(canPost ? [['bom', PackagePlus, t('Bills of materials', 'قوائم المواد')]] : []),
     ['production', Factory, t('Production', 'الإنتاج')],
     ['movements', History, t('Stock history', 'سجل حركة المخزون')],
@@ -309,6 +332,29 @@ export default function InventoryWorkspace({ accessToken, organizationId, canPos
       </div>
 
       {loading ? <div className={`${panel} py-10 text-center text-sm text-slate-400`}>{t('Loading inventory data…', 'جارٍ تحميل بيانات المخزون…')}</div> : null}
+
+      {!loading && canPost && tab === 'opening' && <form className={panel} onSubmit={recordOpening}>
+        <h3 className="font-semibold text-white">{t('Record opening stock', 'تسجيل المخزون الافتتاحي')}</h3>
+        <p className="mt-2 text-sm text-slate-400">{t('Enter stock you already have, before recording other movements for this item at this location. No supplier, price, or purchase is recorded.', 'أدخل الكمية الموجودة لديك قبل تسجيل حركات أخرى لهذا الصنف في هذا الموقع. لن يُسجّل مورد أو سعر أو عملية شراء.')}</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <label><span className={label}>{t('Item', 'الصنف')}</span>
+            <select className={field} required value={opening.itemId} onChange={e => setOpening({...opening, itemId: e.target.value})}>
+              <option value="">{t('Select item', 'اختر الصنف')}</option>
+              {items.filter(item => item.is_active).map(item => <option key={item.id} value={item.id}>{item.name}{item.sku ? ' · ' + item.sku : ''}</option>)}
+            </select>
+          </label>
+          <label><span className={label}>{t('Location', 'الموقع')}</span>
+            <select className={field} required value={opening.locationId} onChange={e => setOpening({...opening, locationId: e.target.value})}>
+              <option value="">{t('Select location', 'اختر الموقع')}</option>
+              {locations.filter(location => location.is_active).map(location => <option key={location.id} value={location.id}>{location.name}</option>)}
+            </select>
+          </label>
+          <label><span className={label}>{t('Counted quantity', 'الكمية الفعلية')}</span>
+            <input className={field} type="number" inputMode="decimal" min="0.0001" max="999999999.9999" step="0.0001" required value={opening.quantity} onChange={e => setOpening({...opening, quantity: e.target.value})} />
+          </label>
+        </div>
+        <button type="submit" disabled={busy} className="mt-4 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t('Post opening stock', 'ترحيل المخزون الافتتاحي')}</button>
+      </form>}
 
       {!loading && tab === 'overview' && <>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -357,7 +403,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, canPos
           <button disabled={busy || !items.length || !locations.length} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{t('Save transaction draft', 'حفظ مسودة المعاملة')}</button>
           {(!items.length || !locations.length) && <p className="text-xs text-amber-300">{t('Add at least one item and one storage location before recording transactions.', 'أضف صنفاً واحداً وموقع تخزين واحداً على الأقل قبل تسجيل المعاملات.')}</p>}
         </form>
-        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Transaction history', 'سجل المعاملات')}</h3>{transactions.length ? <div className="space-y-2">{transactions.map(tx=><div key={tx.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 p-3 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{transactionLabel(tx.transaction_type)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${tx.status==='posted'?'bg-emerald-500/10 text-emerald-300':'bg-amber-500/10 text-amber-300'}`}>{tx.status === 'void' ? t('Reversed', 'معكوسة') : tx.status}</span></div><p className="mt-1 text-xs text-slate-500">{tx.reference_number || tx.id.slice(0,8)} · {tx.transaction_date} · {tx.business_transaction_lines?.length || 0} {t('line(s)','بند')}</p><p className="mt-1 text-xs text-slate-400">{tx.business_transaction_lines?.map(line=>`${itemById[line.item_id]?.name || 'Item'} × ${line.quantity}`).join(', ')}</p></div>{canPost && tx.status==='draft' && <button disabled={busy} onClick={()=>postTransaction(tx.id)} className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Post & update stock','ترحيل وتحديث المخزون')}</button>}{canPost && tx.status === 'posted' && reversibleTypes.has(tx.transaction_type) && <button disabled={busy} onClick={() => reverseTransaction(tx.id)} className="shrink-0 rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Reverse transaction', 'عكس المعاملة')}</button>}</div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No transactions recorded yet.', 'لم يتم تسجيل معاملات بعد.')}</p>}{historyControls('transactions')}</div>
+        <div className={panel}><h3 className="mb-3 font-semibold text-white">{t('Transaction history', 'سجل المعاملات')}</h3>{transactions.length ? <div className="space-y-2">{transactions.map(tx=><div key={tx.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 p-3 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{tx.transaction_type === 'adjustment' && tx.status !== 'draft' && tx.reference_number === 'OPENING-STOCK' ? t('Opening stock', 'المخزون الافتتاحي') : transactionLabel(tx.transaction_type)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${tx.status==='posted'?'bg-emerald-500/10 text-emerald-300':'bg-amber-500/10 text-amber-300'}`}>{tx.status === 'void' ? t('Reversed', 'معكوسة') : tx.status}</span></div><p className="mt-1 text-xs text-slate-500">{tx.reference_number || tx.id.slice(0,8)} · {tx.transaction_date} · {tx.business_transaction_lines?.length || 0} {t('line(s)','بند')}</p><p className="mt-1 text-xs text-slate-400">{tx.business_transaction_lines?.map(line=>`${itemById[line.item_id]?.name || 'Item'} × ${line.quantity}`).join(', ')}</p></div>{canPost && tx.status==='draft' && <button disabled={busy} onClick={()=>postTransaction(tx.id)} className="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Post & update stock','ترحيل وتحديث المخزون')}</button>}{canPost && tx.status === 'posted' && reversibleTypes.has(tx.transaction_type) && <button disabled={busy} onClick={() => reverseTransaction(tx.id)} className="shrink-0 rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('Reverse transaction', 'عكس المعاملة')}</button>}</div>)}</div> : <p className="py-6 text-sm text-slate-500">{t('No transactions recorded yet.', 'لم يتم تسجيل معاملات بعد.')}</p>}{historyControls('transactions')}</div>
       </div>}
 
       {!loading && tab === 'bom' && <div className="space-y-4">
@@ -404,7 +450,7 @@ export default function InventoryWorkspace({ accessToken, organizationId, canPos
 
       {!loading && tab === 'movements' && <div className={panel}>
         <div className="mb-3 flex items-center justify-between gap-2"><div><h3 className="font-semibold text-white">{t('Stock movement ledger', 'سجل حركات المخزون')}</h3><p className="mt-1 text-xs text-slate-500">{t('Posted movements are retained for auditability. Load older entries below.', 'يتم الاحتفاظ بالحركات المرحلة للمراجعة. حمّل السجلات الأقدم أدناه.')}</p></div><span className="text-xs text-slate-400">{movements.length} {t('records','سجل')}</span></div>
-        {movements.length ? <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="text-xs text-slate-500"><tr><th className="py-2">{t('Date','التاريخ')}</th><th>{t('Item','الصنف')}</th><th>{t('Location','الموقع')}</th><th>{t('Reason','السبب')}</th><th className="text-right">{t('Quantity change','تغير الكمية')}</th><th className="text-right">{t('Unit cost','تكلفة الوحدة')}</th></tr></thead><tbody>{movements.map(movement=><tr key={movement.id} className="border-t border-slate-800 text-slate-300"><td className="py-3 whitespace-nowrap">{new Date(movement.created_at).toLocaleString(isArabic ? 'ar-EG' : 'en-US')}</td><td className="font-medium text-white">{itemById[movement.item_id]?.name || t('Unknown item','صنف غير معروف')}</td><td>{locationById[movement.location_id]?.name || '—'}</td><td>{({purchase_received:t('Purchase received','استلام مشتريات'),sale_dispatched:t('Sale dispatched','صرف مبيعات'),transfer_in:t('Transfer in','تحويل وارد'),transfer_out:t('Transfer out','تحويل صادر'),production_consumed:t('Production consumed','استهلاك إنتاج'),production_output:t('Production output','ناتج إنتاج'),adjustment:t('Adjustment','تسوية'),customer_return:t('Customer return','مرتجع عميل'),supplier_return:t('Supplier return','مرتجع مورد'),transaction_reversal:t('Transaction reversal','عكس معاملة')}[movement.movement_reason] || movement.movement_reason)}</td><td className={`text-right font-semibold tabular-nums ${Number(movement.quantity_delta)>0?'text-emerald-300':'text-rose-300'}`}>{Number(movement.quantity_delta)>0?'+':''}{Number(movement.quantity_delta).toLocaleString()}</td><td className="text-right tabular-nums">{movement.unit_cost == null ? '—' : Number(movement.unit_cost).toLocaleString()}</td></tr>)}</tbody></table></div> : <p className="py-8 text-center text-sm text-slate-500">{t('No stock movements yet. Post a purchase, sale or transfer to create the first ledger entries.', 'لا توجد حركات مخزون بعد. رحّل عملية شراء أو بيع أو تحويل لإنشاء أول قيود المخزون.')}</p>}
+        {movements.length ? <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead className="text-xs text-slate-500"><tr><th className="py-2">{t('Date','التاريخ')}</th><th>{t('Item','الصنف')}</th><th>{t('Location','الموقع')}</th><th>{t('Reason','السبب')}</th><th className="text-right">{t('Quantity change','تغير الكمية')}</th><th className="text-right">{t('Unit cost','تكلفة الوحدة')}</th></tr></thead><tbody>{movements.map(movement=><tr key={movement.id} className="border-t border-slate-800 text-slate-300"><td className="py-3 whitespace-nowrap">{new Date(movement.created_at).toLocaleString(isArabic ? 'ar-EG' : 'en-US')}</td><td className="font-medium text-white">{itemById[movement.item_id]?.name || t('Unknown item','صنف غير معروف')}</td><td>{locationById[movement.location_id]?.name || '—'}</td><td>{({purchase_received:t('Purchase received','استلام مشتريات'),sale_dispatched:t('Sale dispatched','صرف مبيعات'),transfer_in:t('Transfer in','تحويل وارد'),transfer_out:t('Transfer out','تحويل صادر'),production_consumed:t('Production consumed','استهلاك إنتاج'),production_output:t('Production output','ناتج إنتاج'),adjustment:t('Adjustment','تسوية'),opening_count:t('Opening stock','المخزون الافتتاحي'),customer_return:t('Customer return','مرتجع عميل'),supplier_return:t('Supplier return','مرتجع مورد'),transaction_reversal:t('Transaction reversal','عكس معاملة')}[movement.movement_reason] || movement.movement_reason)}</td><td className={`text-right font-semibold tabular-nums ${Number(movement.quantity_delta)>0?'text-emerald-300':'text-rose-300'}`}>{Number(movement.quantity_delta)>0?'+':''}{Number(movement.quantity_delta).toLocaleString()}</td><td className="text-right tabular-nums">{movement.unit_cost == null ? '—' : Number(movement.unit_cost).toLocaleString()}</td></tr>)}</tbody></table></div> : <p className="py-8 text-center text-sm text-slate-500">{t('No stock movements yet. Post a purchase, sale or transfer to create the first ledger entries.', 'لا توجد حركات مخزون بعد. رحّل عملية شراء أو بيع أو تحويل لإنشاء أول قيود المخزون.')}</p>}
         {historyControls('movements')}
       </div>}
     </section>

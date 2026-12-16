@@ -202,3 +202,53 @@ test('posted stock reversals preserve history, enforce workspace roles, and are 
   assert.equal(await scalar("select count(*)::int from stock_movements where transaction_id=$1 and movement_reason='transaction_reversal'", purchase), 2);
   assert.equal(await scalar("select count(*)::int from audit_events where entity_id=$1 and action='reverse' and actor_user_id=$2", purchase, owner), 1);
 });
+
+test('opening stock records existing units at each location with no vendor, price, or purchase', async () => {
+  await signIn(owner);
+  const tenant = await scalar("select create_organization_for_current_user('Opening count QA')");
+  const item = await scalar("insert into inventory_items(organization_id,name,item_type,base_unit) values ($1,'QA brackets','traded_good','pcs') returning id", tenant);
+  const location = (name) => scalar("insert into storage_locations(organization_id,name) values ($1,$2) returning id", tenant, name);
+  const a = await location('QA main');
+  const b = await location('QA overflow');
+  const foreign = await scalar("insert into storage_locations(organization_id,name) values ($1,'Different tenant') returning id", org);
+  const open = (where, qty) => scalar('select record_opening_stock($1,$2,$3,$4)', tenant, item, where, qty);
+  await assert.rejects(open(foreign, 3), /active location/);
+  await assert.rejects(open(a, 0), /positive quantity/);
+  await assert.rejects(open(a, 0.00015), /four decimal/);
+  const initial = await open(a, 20);
+  await assert.rejects(open(a, 20), { code: '23505' });
+  await scalar('select reverse_business_transaction($1,$2)', tenant, initial);
+  const corrected = await open(a, 24);
+  await open(b, 8);
+  const balances = async () => Promise.all([a, b].map(async where => Number(await scalar(
+    'select quantity_on_hand from inventory_stock_balances where organization_id=$1 and item_id=$2 and location_id=$3',
+    tenant, item, where,
+  ))));
+  assert.deepEqual(await balances(), [24, 8]);
+  assert.deepEqual((await db.query(`select t.transaction_type, t.status, t.partner_id, l.unit_price, l.line_total,
+    m.unit_cost, m.movement_reason from business_transactions t join business_transaction_lines l on l.transaction_id=t.id
+    join stock_movements m on m.transaction_id=t.id where t.id=$1`, [corrected])).rows, [{
+    transaction_type: 'adjustment', status: 'posted', partner_id: null, unit_price: null,
+    line_total: null, unit_cost: null, movement_reason: 'opening_count',
+  }]);
+  const partner = await scalar("insert into business_partners(organization_id,name,partner_type) values ($1,'QA trade partner','both') returning id", tenant);
+  const move = async (type, source, destination, quantity) => {
+    const id = await scalar(`select create_business_transaction($1,$2,current_date,$3,$4,$5,'EGP',null,null,$6)`,
+      tenant, type, type === 'transfer' ? null : partner, source, destination,
+      JSON.stringify([{ itemId: item, quantity }]));
+    await scalar('select post_business_transaction($1)', id);
+  };
+  await move('purchase', null, a, 6);
+  await move('transfer', a, b, 5);
+  await move('sale', b, null, 4);
+  assert.deepEqual(await balances(), [25, 9]);
+  await assert.rejects(open(a, 25), { code: '23505' });
+  await assert.rejects(open(b, 9), { code: '23505' });
+  assert.equal(await scalar("select count(*)::int from audit_events where organization_id=$1 and action='post_opening_stock'", tenant), 3);
+  await scalar("select manage_workspace_team($1,'invite',null,'employee@example.test','employee')", tenant);
+  const invitation = await scalar("select id from workspace_team($1) where status='pending'", tenant);
+  await signIn(employee);
+  await scalar('select accept_workspace_invitation($1)', invitation);
+  await assert.rejects(open(a, 1), { code: '42501' });
+  await signIn(owner);
+});
