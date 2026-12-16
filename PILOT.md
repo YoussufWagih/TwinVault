@@ -210,11 +210,21 @@ on page three: upload and download should preserve all pages, and **Extract
 data** should explain the limit without prefilling the invoice. Verify a
 two-page fixture with the configured Azure resource separately.
 
+### Manual capture when scanning is off
+
+Automatic scanning is opt-in. Leave `VITE_ENABLE_INVOICE_OCR` unset or
+`false` in the app and API environments until hosted extraction is verified.
+With scanning off, a successful upload opens the linked manual invoice
+form directly; or choose **Enter manually** from an unlinked file later.
+The date starts blank. On the USD fixtures save TV-USD-755 with the printed
+date 2030-06-02 and TV-USD-756 without a date, both USD 755. Reopen them
+after reload and check each original download.
+
 ### Run the live scanner and phone checks separately
 
 - For Azure, first verify the existing resource's current tier and the two
   server-only variable names in the feature branch's Preview configuration.
-  Use only approved preview credentials. A new deployment is required after
+  Use only approved preview credentials and set `VITE_ENABLE_INVOICE_OCR=true` for the isolated test environment only. A new deployment is required after
   changing variables; the app health route is not proof of live extraction.
   Run the four synthetic fixtures one at a time to avoid Azure Free-tier
   throttling. Record recognition errors separately from a rate limit or an
@@ -255,3 +265,15 @@ from Overflow: both balances should end at 25 and 9 respectively.
 A mistaken count can be reversed and replaced only if no other
 movement has happened for that item at that location. This is not a
 general cycle-count or inventory-valuation feature.
+
+
+### Verify first-time email access separately
+
+A preconfirmed test account verifies the signed-in workflows, not customer
+registration. [Supabase Auth’s built-in mail service](https://supabase.com/docs/guides/auth/auth-smtp)
+is restricted to team addresses. Observe the deployed mail and redirect
+settings before testing an approved outside address. In a clean Safari
+session, verify receipt, confirmation, return to the correct TwinVault
+environment, and a subsequent sign-in. Verify account recovery separately.
+Do not substitute the Vercel share token for a TwinVault sign-in or add it
+to email redirect URLs.

@@ -183,6 +183,12 @@ router.post('/:documentId/extract', async (req, res, next) => {
     return res.status(400).json({ error: 'A valid document ID is required.' });
   }
 
+  if (process.env.VITE_ENABLE_INVOICE_OCR !== 'true') {
+    return res.status(503).json({
+      error: 'Automatic extraction is not enabled. Your original is still saved. Choose Enter manually to link it to the invoice.',
+    });
+  }
+
   const endpoint = process.env.AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT?.trim().replace(/\/+$/, '');
   const apiKey = process.env.AZURE_DOCUMENT_INTELLIGENCE_KEY?.trim();
   if (!endpoint || !apiKey) {

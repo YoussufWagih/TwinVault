@@ -59,7 +59,9 @@ The browser defaults to same-origin in a production build; remove any stale
   pair without exposing any additional credential. If you explicitly set the
   backend equivalents `SUPABASE_URL` and `SUPABASE_ANON_KEY`, set both to
   the same project's public configuration.
-- For invoice OCR, set `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` and
+- Invoice OCR is off by default. For an isolated OCR test, opt in with
+  `VITE_ENABLE_INVOICE_OCR=true` in the frontend and API environments. Set
+  `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` and
   `AZURE_DOCUMENT_INTELLIGENCE_KEY` as server environment variables. Do not
   add a `VITE_` prefix. Original files still upload directly to private Supabase
   Storage, not through a Vercel Function. Private originals can be up to 25 MB.
@@ -152,9 +154,10 @@ and team functions. See [the pilot checklist](PILOT.md) for release checks.
 - Invoice entry accepts a three-letter currency code. Totals use two decimal places
   and are grouped by code. Unknown historical currencies remain unspecified.
   Search and totals cover loaded pages. Use **Load more invoices** for older records.
-- Select an uploaded document while entering an invoice, or start with **Extract data**.
-  The file is linked atomically when the invoice is saved. If OCR is unavailable,
-  the manual form still works. Verify any differences such as taxes or discounts.
+- Upload an invoice to enter it manually, or choose **Enter manually** on an
+  existing unlinked original. Leave the date blank if it is missing. The file
+  is linked atomically on save. **Extract data** is only shown when scanning
+  is enabled. Review any suggestions against the original before saving.
 - Inventory covers receipts, sales, transfers, bills of materials, production
   orders and location balances. A manager, admin or owner posts stock changes.
 

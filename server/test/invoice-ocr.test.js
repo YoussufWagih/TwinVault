@@ -59,10 +59,11 @@ test('recognizes EGP from explicit OCR currency fields but rejects ambiguity', (
 const png = await readFile(new URL('../../docs/fixtures/synthetic-invoice.png', import.meta.url));
 
 const runExtraction = async (t, {
-  reportedSize, fileSize, limit, analyze, bytes = png, contentType = 'image/png',
+  reportedSize, fileSize, limit, analyze, bytes = png, contentType = 'image/png', enabled = 'true',
 } = {}) => {
   t.mock.property(process, 'env', {
     ...process.env,
+    VITE_ENABLE_INVOICE_OCR: enabled,
     AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: 'https://ocr.example.test',
     AZURE_DOCUMENT_INTELLIGENCE_KEY: 'synthetic-test-only',
     AZURE_DOCUMENT_INTELLIGENCE_MAX_FILE_MIB: limit ?? '',
@@ -273,4 +274,13 @@ test('returns a two-page PDF suggestion only when Azure confirms both pages', as
   assert.equal(result.code, 200);
   assert.equal(result.data.extraction.netSpend, 450);
   assert.equal(result.data.extraction.lineItems.length, 2);
+});
+
+
+test('OCR remains off unless explicitly opted in, even with credentials present', async (t) => {
+  const result = await runExtraction(t, { enabled: '' });
+  assert.equal(result.code, 503);
+  assert.match(result.data.error, /not enabled.*original is still saved.*Enter manually/);
+  assert.equal(result.storageReads, 0);
+  assert.equal(result.external, 0);
 });

@@ -1,3 +1,4 @@
+import { blankInvoice } from './lib/invoiceDraft.js';
 import { matchesBilingualQuery, matchesLoadedInvoiceQuery } from './lib/search.js';
 import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
@@ -36,6 +37,8 @@ import {
 // ============================================================================
 // 2. PUBLIC INDEX DEMO DATASET
 // ============================================================================
+
+const invoiceOcrEnabled = import.meta.env.VITE_ENABLE_INVOICE_OCR === 'true';
 
 const INITIAL_PUBLIC_FIRMS = [
   {
@@ -80,27 +83,6 @@ const INITIAL_PUBLIC_FIRMS = [
 ];
 
 // ============================================================================
-function blankInvoice() {
-  return {
-    currencyCode: '', sourceDocumentId: null,
-    invoiceNumber: '',
-    invoiceDate: '',
-    buyerName: '',
-    supplierName: '',
-    factoryName: '',
-    factoryRegion: '',
-    material: '',
-    sku: '',
-    unitCost: '',
-    netSpend: '',
-    marginPercent: '',
-    industry: '',
-    capacity: '',
-    ocrNotes: '',
-    lineItems: [],
-  };
-}
-
 // 3. MAIN APPLICATION COMPONENT
 // ============================================================================
 
@@ -561,8 +543,9 @@ setOrganizationError('');
         });
       if (uploadError) throw uploadError;
 
+      let registered;
       try {
-        await apiRequest('/api/v1/documents', {
+        registered = await apiRequest('/api/v1/documents', {
           accessToken: session.access_token,
           method: 'POST',
           body: {
@@ -581,6 +564,7 @@ setOrganizationError('');
       setDocumentFile(null);
       setShowDocumentUpload(false);
       setDocumentReloadKey((key) => key + 1);
+      if (!invoiceOcrEnabled && registered.document?.id) openManualInvoice(registered.document.id);
     } catch (error) {
       setDocumentUploadError(error.message || t('Could not upload this document.', 'تعذر رفع هذا المستند.'));
     } finally {
@@ -603,6 +587,7 @@ setOrganizationError('');
   };
 
   const handleExtractDocument = async (documentId) => {
+    if (!invoiceOcrEnabled) return;
     setOcrBusyDocumentId(documentId);
     setDocumentOcrError('');
     try {
@@ -625,6 +610,7 @@ setOrganizationError('');
       setConfirmedInvoice(null);
       setInvoiceForm({
         sourceDocumentId: documentId,
+        hasOcrSuggestions: true,
         currencyCode: String(extracted.currencyCode || '').trim().toUpperCase(),
         invoiceNumber: extracted.invoiceNumber || '',
         invoiceDate: extracted.invoiceDate || '',
@@ -669,7 +655,7 @@ setOrganizationError('');
     setInvoiceFormError('');
     setConfirmedInvoice(null);
     setInvoiceEditTarget(null);
-    setInvoiceForm({ ...blankInvoice(), invoiceDate: localDate(), sourceDocumentId });
+    setInvoiceForm(blankInvoice(sourceDocumentId));
     setShowInvoiceForm(true);
   };
 
@@ -1274,15 +1260,16 @@ setOrganizationError('');
                         {t('Enter manually', 'إدخال يدوي')}
                       </button>
                     )}
-                    <button
+                    {doc.invoice_id && <span className="text-xs text-slate-400">{t('Linked', 'مرتبط')}</span>}
+                    {invoiceOcrEnabled && !doc.invoice_id && <button
                       type="button"
                       onClick={() => handleExtractDocument(doc.id)}
-                      disabled={Boolean(ocrBusyDocumentId || doc.invoice_id)}
+                      disabled={Boolean(ocrBusyDocumentId)}
                       className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-3 py-2 text-xs font-semibold text-white"
                     >
                       {ocrBusyDocumentId === doc.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-                      {doc.invoice_id ? t('Linked', 'مرتبط') : ocrBusyDocumentId === doc.id ? t('Extracting...', 'جارٍ الاستخراج...') : t('Extract data', 'استخراج البيانات')}
-                    </button>
+                      {ocrBusyDocumentId === doc.id ? t('Extracting...', 'جارٍ الاستخراج...') : t('Extract data', 'استخراج البيانات')}
+                    </button>}
                     <button
                       type="button"
                       onClick={() => handleDownloadDocument(doc.id)}
@@ -1483,11 +1470,16 @@ setOrganizationError('');
                     <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}
                 </select>
               </label>}
-              {invoiceForm.sourceDocumentId && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>}
+              {invoiceForm.hasOcrSuggestions && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>}
+              {invoiceForm.sourceDocumentId && !invoiceForm.hasOcrSuggestions && !invoiceEditTarget && (
+                <p className="rounded-lg border border-slate-700 p-3 text-xs text-slate-300">
+                  {t('Original file uploaded privately. Enter the details from the invoice; leave the date blank if it isn’t shown.', 'تم رفع الملف الأصلي بشكل خاص. أدخل بيانات الفاتورة واترك التاريخ فارغًا إذا لم يظهر فيها.')}
+                </p>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
                   ['invoiceNumber', 'Invoice number', 'رقم الفاتورة', true],
-                  ['invoiceDate', 'Invoice date', 'تاريخ الفاتورة', false, 'date'],
+                  ['invoiceDate', 'Invoice date (optional)', 'تاريخ الفاتورة (اختياري)', false, 'date'],
                   ['currencyCode', 'Currency code (EGP, USD…)', 'رمز العملة مثل EGP أو USD', true],
                   ['buyerName', 'Buyer name', 'اسم المشتري'],
                   ['supplierName', 'Supplier name', 'اسم المورد'],
@@ -1628,7 +1620,7 @@ setOrganizationError('');
                 )}
               </section>
               <div>
-                <label htmlFor="invoice-ocr-notes" className="mb-1.5 block text-xs font-semibold text-slate-300">{t('Extracted text (reviewable)', 'النص المستخرج (قابل للمراجعة)')}</label>
+                <label htmlFor="invoice-ocr-notes" className="mb-1.5 block text-xs font-semibold text-slate-300">{invoiceForm.hasOcrSuggestions ? t('Extracted text (reviewable)', 'النص المستخرج (قابل للمراجعة)') : t('Invoice notes (optional)', 'ملاحظات الفاتورة (اختياري)')}</label>
                 <textarea
                   id="invoice-ocr-notes"
                   dir="auto"
@@ -1700,7 +1692,9 @@ setOrganizationError('');
               </div>
               {documentUploadError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{documentUploadError}</p>}
               <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200">
-                {t('After uploading, choose Enter manually to link the original without OCR, or Extract data and review the suggested values before saving.', 'بعد الرفع، اختر إدخال يدوي لربط الملف الأصلي دون استخراج البيانات، أو اختر استخراج البيانات وراجع القيم المقترحة قبل الحفظ.')}
+                {invoiceOcrEnabled
+                  ? t('After uploading, choose Enter manually or Extract data. Review the suggestions before saving.', 'بعد الرفع، اختر إدخال يدوي أو استخراج البيانات. راجع الاقتراحات قبل الحفظ.')
+                  : t('After uploading, enter the invoice details. Saving links the original file to the record.', 'بعد الرفع، أدخل بيانات الفاتورة. عند الحفظ يرتبط الملف الأصلي بالسجل.')}
               </div>
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
                 <button type="button" onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
