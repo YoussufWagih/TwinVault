@@ -282,9 +282,11 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
         if (data.session) {
           setSession(data.session);
         } else {
-          setAuthNotice(isArabic
-            ? 'تم إنشاء الحساب. تحقق من بريدك الإلكتروني لتأكيده، ثم سجّل الدخول.'
-            : 'Account created. Check your email to confirm it, then sign in.');
+          // Supabase can return the same no-session response for an existing account.
+          setAuthNotice(t(
+            'If you’re new to TwinVault, check your email for a confirmation link. If you already have an account, sign in or reset your password.',
+            'إذا كنت تستخدم TwinVault لأول مرة، فتحقق من بريدك الإلكتروني بحثًا عن رابط التأكيد. إذا كان لديك حساب بالفعل، فسجّل الدخول أو أعد تعيين كلمة المرور.',
+          ));
           setAuthMode('signin');
         }
       } else {
