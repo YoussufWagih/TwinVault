@@ -86,6 +86,52 @@ const INITIAL_PUBLIC_FIRMS = [
 // 3. MAIN APPLICATION COMPONENT
 // ============================================================================
 
+function DraftSourceImage({ file, label }) {
+  const loadLocalPhoto = React.useCallback(image => {
+    const url = URL.createObjectURL(file);
+    image.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <details className="rounded-lg border border-slate-700 p-3">
+    <summary className="cursor-pointer text-sm font-semibold text-slate-200">{label}</summary>
+    <img ref={loadLocalPhoto} alt={file.name} className="mt-3 w-full rounded-lg" />
+  </details>;
+}
+
+function toInvoiceRecord(row) {
+  const date = row.invoice_date || ''; // Never present the record creation date as the invoice date.
+  return {
+    id: row.invoice_number || row.id,
+    dbId: row.id,
+    organizationId: row.organization_id,
+    updatedAt: row.updated_at,
+    date,
+    year: date ? date.slice(0, 4) : '',
+    buyer: row.buyer_name || '',
+    factory: row.factory_name || '',
+    factoryRegion: row.factory_region || '',
+    material: row.material || '',
+    sku: row.sku || '',
+    unitCost: row.unit_cost == null ? null : Number(row.unit_cost),
+    netSpend: row.net_spend == null ? null : Number(row.net_spend),
+    currencyCode: row.currency_code,
+    documents: row.documents || [],
+    margin: row.margin_percent == null ? null : Number(row.margin_percent),
+    capacity: row.capacity || '',
+    tags: row.private_tags || [],
+    ocrNotes: row.ocr_notes || '',
+    lineItems: Array.isArray(row.line_items) ? row.line_items : [],
+    firmName: row.supplier_name || '',
+    firmLocation: '',
+    industry: row.industry || '',
+    certifications: row.certifications || [],
+    internships: row.internships || [],
+    // Publication persistence is not integrated yet; never infer that a
+    // record is public just because it exists in the private invoice table.
+    syncedToPublic: false,
+  };
+}
+
 // Remount the private workspace on identity or company changes. Discard all
 // drafts, previews and pending request callbacks from the previous workspace.
 export default function App() {
@@ -269,6 +315,8 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
       setInvoiceForm(blankInvoice());
       setPrivateRecords([]);
       setSelectedRecord(null);
+      setInvoiceReceipt(null);
+      setDraftSource(null);
       setActiveApp('vault');
     }
   };
@@ -332,6 +380,12 @@ setOrganizationError('');
   const [vaultQuery, setVaultQuery] = useState('');
   const [vaultFilter, setVaultFilter] = useState('all');
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [invoiceReceipt, setInvoiceReceipt] = useState(null);
+  const [invoiceOpening, setInvoiceOpening] = useState(false);
+  const [invoiceOpenError, setInvoiceOpenError] = useState(null);
+  const [draftSource, setDraftSource] = useState(null);
+  const privateViewKey = JSON.stringify([session?.user?.id, selectedOrganizationId]);
+  const currentReceipt = invoiceReceipt?.scope === privateViewKey ? invoiceReceipt : null;
   const [syncFeedback, setSyncFeedback] = useState(null);
   const [pendingPublish, setPendingPublish] = useState(null);
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
@@ -398,8 +452,6 @@ setOrganizationError('');
         setPrivateRecords([]);
         setMoreInvoices(false);
       }
-      setSelectedRecord(null);
-
       try {
         const result = await apiRequest(
           `/api/v1/invoices?offset=${invoiceOffset}&organizationId=${encodeURIComponent(selectedOrganizationId)}`,
@@ -408,39 +460,7 @@ setOrganizationError('');
 
         if (cancelled) return;
 
-        const records = (result.invoices || []).map((row) => {
-          const date = row.invoice_date || ''; // Never present the record creation date as the invoice date.
-          return {
-            id: row.invoice_number || row.id,
-            dbId: row.id,
-            organizationId: row.organization_id,
-            updatedAt: row.updated_at,
-            date,
-            year: date ? date.slice(0, 4) : '',
-            buyer: row.buyer_name || '',
-            factory: row.factory_name || '',
-            factoryRegion: row.factory_region || '',
-            material: row.material || '',
-            sku: row.sku || '',
-            unitCost: row.unit_cost == null ? null : Number(row.unit_cost),
-            netSpend: row.net_spend == null ? null : Number(row.net_spend),
-            currencyCode: row.currency_code,
-            documents: row.documents || [],
-            margin: row.margin_percent == null ? null : Number(row.margin_percent),
-            capacity: row.capacity || '',
-            tags: row.private_tags || [],
-            ocrNotes: row.ocr_notes || '',
-            lineItems: Array.isArray(row.line_items) ? row.line_items : [],
-            firmName: row.supplier_name || '',
-            firmLocation: '',
-            industry: row.industry || '',
-            certifications: row.certifications || [],
-            internships: row.internships || [],
-            // Publication persistence is not integrated yet; never infer that a
-            // record is public just because it exists in the private invoice table.
-            syncedToPublic: false,
-          };
-        });
+        const records = (result.invoices || []).map(toInvoiceRecord);
 
         setPrivateRecords(previous => {
           if (!invoiceOffset) return records;
@@ -564,7 +584,7 @@ setOrganizationError('');
       setDocumentFile(null);
       setShowDocumentUpload(false);
       setDocumentReloadKey((key) => key + 1);
-      if (!invoiceOcrEnabled && registered.document?.id) openManualInvoice(registered.document.id);
+      if (!invoiceOcrEnabled && registered.document?.id) openManualInvoice(registered.document.id, documentFile);
     } catch (error) {
       setDocumentUploadError(error.message || t('Could not upload this document.', 'تعذر رفع هذا المستند.'));
     } finally {
@@ -651,7 +671,31 @@ setOrganizationError('');
     }
   };
 
-  const openManualInvoice = (sourceDocumentId = null) => {
+  const openSavedInvoice = async (id) => {
+    if (!session?.access_token || !selectedOrganizationId || invoiceOpening) return;
+    setInvoiceOpenError(null);
+    setDocumentDownloadError('');
+    setInvoiceOpening(true);
+    try {
+      const { invoice } = await apiRequest(
+        `/api/v1/invoices/${encodeURIComponent(id)}?organizationId=${encodeURIComponent(selectedOrganizationId)}`,
+        { accessToken: session.access_token }
+      );
+      if (invoice?.id !== id || invoice?.organization_id !== selectedOrganizationId) {
+        throw new Error('Invoice lookup did not return the requested record.');
+      }
+      setSyncFeedback(null);
+      setSelectedRecord({ ...toInvoiceRecord(invoice), viewScope: privateViewKey });
+    } catch {
+      setInvoiceOpenError({ scope: privateViewKey });
+    } finally {
+      setInvoiceOpening(false);
+    }
+  };
+
+  const openManualInvoice = (sourceDocumentId = null, file = null) => {
+    setDraftSource(file ? { id: sourceDocumentId, file, scope: privateViewKey } : null);
+    setDocumentDownloadError('');
     setInvoiceFormError('');
     setConfirmedInvoice(null);
     setInvoiceEditTarget(null);
@@ -660,6 +704,7 @@ setOrganizationError('');
   };
 
   const openInvoiceEdit = (record) => {
+    setDraftSource(null);
     setInvoiceEditTarget(record);
     setInvoiceForm(editInvoiceDraft(record));
     setConfirmedInvoice(null);
@@ -682,6 +727,7 @@ setOrganizationError('');
       });
       if (result.deletedId !== record.dbId) throw new Error('The server did not confirm deletion.');
       setInvoiceDeleteTarget(null);
+      setInvoiceReceipt(previous => previous?.id === record.dbId ? null : previous);
       setSelectedRecord(null);
       setInvoiceOffset(0);
       setInvoiceReloadKey(key => key + 1);
@@ -735,7 +781,18 @@ setOrganizationError('');
         },
       });
 
-      if (!result.invoice) throw new Error('The invoice was not returned by the server.');
+      if (!result.invoice?.id || result.invoice.organization_id !== selectedOrganizationId) {
+        throw new Error('The invoice was not returned by the server.');
+      }
+      const sourceId = invoiceForm.sourceDocumentId;
+      const sourceName = draftSource?.id === sourceId ? draftSource.file.name
+        : documents.find(doc => doc.id === sourceId)?.original_filename;
+      const sources = invoiceEditTarget?.documents || (sourceId ? [{ id: sourceId, original_filename: sourceName || t('Original file', 'الملف الأصلي') }] : []);
+      setInvoiceReceipt({ id: result.invoice.id, number: result.invoice.invoice_number, scope: privateViewKey });
+      setDocumentDownloadError('');
+      setSyncFeedback(null);
+      setSelectedRecord({ ...toInvoiceRecord({ ...result.invoice, documents: sources }), viewScope: privateViewKey, justSaved: true });
+      setDraftSource(null);
       setInvoiceForm(blankInvoice());
       setInvoiceEditTarget(null);
       setInvoiceOffset(0);
@@ -1226,6 +1283,15 @@ setOrganizationError('');
             </div>
           </div>
 
+          {currentReceipt && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-700 p-3 text-sm text-emerald-200">
+              <span role="status">{t('Invoice saved:', 'تم حفظ الفاتورة:')} <bdi>{currentReceipt.number}</bdi></span>
+              <button type="button" disabled={invoiceOpening} onClick={() => openSavedInvoice(currentReceipt.id)}
+                className="rounded-lg bg-slate-800 px-3 py-2 font-semibold disabled:opacity-60">{t('Open saved invoice', 'فتح الفاتورة المحفوظة')}</button>
+            </div>
+          )}
+          {invoiceOpenError?.scope === privateViewKey && <p role="alert" className="text-sm text-red-400">{t('Could not open the invoice. Try again or reload the workspace.', 'تعذر فتح الفاتورة. حاول مرة أخرى أو أعد تحميل مساحة العمل.')}</p>}
+
           {/* Private uploaded invoice files */}
           <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-3">
@@ -1260,7 +1326,11 @@ setOrganizationError('');
                         {t('Enter manually', 'إدخال يدوي')}
                       </button>
                     )}
-                    {doc.invoice_id && <span className="text-xs text-slate-400">{t('Linked', 'مرتبط')}</span>}
+                    {doc.invoice_id && <button type="button" disabled={invoiceOpening || documentLoading}
+                      onClick={() => openSavedInvoice(doc.invoice_id)}
+                      className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-60">
+                      {t('Open linked invoice', 'فتح الفاتورة المرتبطة')}
+                    </button>}
                     {invoiceOcrEnabled && !doc.invoice_id && <button
                       type="button"
                       onClick={() => handleExtractDocument(doc.id)}
@@ -1457,7 +1527,7 @@ setOrganizationError('');
                 <h2 id="add-invoice-title" className="text-xl font-bold text-white">{invoiceEditTarget ? t('Edit private invoice', 'تعديل فاتورة خاصة') : t('Add private invoice', 'إضافة فاتورة خاصة')}</h2>
                 <p className="mt-1 text-sm text-slate-400">{t('Save this record to the selected company workspace.', 'احفظ هذا السجل في مساحة عمل الشركة المحددة.')}</p>
               </div>
-              <button type="button" disabled={invoiceSaving} onClick={() => setShowInvoiceForm(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+              <button type="button" disabled={invoiceSaving} onClick={() => { setShowInvoiceForm(false); setDraftSource(null); }} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSaveInvoice} className="space-y-5">
               {!invoiceEditTarget && <label className="block text-xs font-semibold text-slate-300">
@@ -1470,6 +1540,18 @@ setOrganizationError('');
                     <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}
                 </select>
               </label>}
+              {invoiceForm.sourceDocumentId && !invoiceEditTarget && (
+                <div className="space-y-2">
+                  {draftSource?.scope === privateViewKey && draftSource.id === invoiceForm.sourceDocumentId
+                    && ['image/jpeg', 'image/png'].includes(draftSource.file.type) &&
+                    <DraftSourceImage file={draftSource.file} label={t('View original photo', 'عرض الصورة الأصلية')} />}
+                  <button type="button" onClick={() => handleDownloadDocument(invoiceForm.sourceDocumentId)}
+                    className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200">
+                    {t('Download original', 'تحميل الأصل')}
+                  </button>
+                  {documentDownloadError && <p role="alert" className="text-sm text-red-300">{documentDownloadError}</p>}
+                </div>
+              )}
               {invoiceForm.hasOcrSuggestions && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>}
               {invoiceForm.sourceDocumentId && !invoiceForm.hasOcrSuggestions && !invoiceEditTarget && (
                 <p className="rounded-lg border border-slate-700 p-3 text-xs text-slate-300">
@@ -1643,7 +1725,7 @@ setOrganizationError('');
               </label>}
               {invoiceFormError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{invoiceFormError}</p>}
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
-                <button type="button" disabled={invoiceSaving} onClick={() => setShowInvoiceForm(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
+                <button type="button" disabled={invoiceSaving} onClick={() => { setShowInvoiceForm(false); setDraftSource(null); }} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
                 <button type="submit" disabled={invoiceSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
                   {invoiceSaving && <Loader2 className="h-4 w-4 animate-spin" />}
                   {invoiceSaving ? t('Saving...', 'جارٍ الحفظ...') : t('Save invoice', 'حفظ الفاتورة')}
@@ -1896,7 +1978,7 @@ setOrganizationError('');
       {/* ==================================================================== */}
       {/* MODAL 1: INSPECT SCAN (SPLIT-SCREEN DATABASE VS PAPER SCAN)          */}
       {/* ==================================================================== */}
-      {selectedRecord && !invoiceDeleteTarget && selectedRecord.organizationId === selectedOrganizationId && activeApp === 'vault' && (
+      {selectedRecord && !invoiceDeleteTarget && selectedRecord.organizationId === selectedOrganizationId && (!selectedRecord.viewScope || selectedRecord.viewScope === privateViewKey) && activeApp === 'vault' && (
         <div role="dialog" aria-modal="true" aria-label={selectedRecord.id} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
             
@@ -1915,6 +1997,7 @@ setOrganizationError('');
               </button>
             </div>
 
+            {selectedRecord.justSaved && <p role="status" className="px-6 pt-4 text-sm font-semibold text-emerald-300">{t('Invoice saved', 'تم حفظ الفاتورة')}</p>}
             {/* Split-Screen Content */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
               

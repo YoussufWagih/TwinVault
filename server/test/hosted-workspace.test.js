@@ -10,6 +10,11 @@ const membership = { role: 'owner', status: 'active', organizations: organizatio
 const downstream = [];
 const historyRequests = [];
 const tieIds = [3, 2, 1].map(number => '00000000-0000-4000-8000-00000000000' + number);
+const olderInvoiceRows = [null, '2025-03-12'].map((invoice_date, i) => ({
+  id: tieIds[i], organization_id: organization.id, invoice_number: '000001', invoice_date,
+  documents: [{ id: tieIds[2], original_filename: i ? 'old.png' : 'undated.png' }],
+}));
+const invoiceRequests = [];
 const transactionDate = '2026-12-09';
 const movementTime = '2026-12-09T12:00:00.123456+00:00';
 
@@ -23,6 +28,13 @@ const supabase = createServer((req, res) => {
   }
   if (url.pathname === '/auth/v1/user') {
     return res.end(JSON.stringify({ id: userId, email: 'test@example.test' }));
+  }
+  if (url.pathname === '/rest/v1/invoices') {
+    invoiceRequests.push({ query: url.searchParams, auth: req.headers.authorization });
+    const rows = url.searchParams.has('id')
+      ? olderInvoiceRows.filter(row => url.searchParams.get('id') === 'eq.' + row.id)
+      : Array.from({ length: 51 }, (_, i) => ({ invoice_number: 'NEW-' + i, invoice_date: '2026-12-10' }));
+    return res.end(JSON.stringify(url.searchParams.get('organization_id') === 'eq.' + organization.id ? rows : []));
   }
   if (url.pathname === '/rest/v1/organization_memberships') {
     return res.end(JSON.stringify([membership]));
@@ -176,4 +188,32 @@ test('opening stock uses the signed-in Vercel route and rejects financial fields
   const response = await submit(payload, auth);
   assert.equal(response.status, 201);
   assert.deepEqual(await response.json(), { transactionId: tieIds[2], status: 'posted' });
+});
+
+test('authenticated invoice details reopen older or undated records outside the first 50', async () => {
+  const headers = { authorization: `Bearer ${token}` };
+  const path = '/api/v1/invoices';
+  const params = new URLSearchParams({ organizationId: organization.id });
+  const response = await fetch(`${base}${path}?${params}`, { headers });
+  const page = await response.json();
+  assert.equal(page.invoices.length, 50);
+  assert.equal(page.hasMore, true);
+  assert.ok(page.invoices.every(invoice => invoice.invoice_date === '2026-12-10'));
+  for (const row of olderInvoiceRows) {
+    const detail = await fetch(`${base}${path}/${row.id}?${params}`, { headers });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await detail.json(), { invoice: row });
+    const { auth, query } = invoiceRequests.at(-1);
+    assert.equal(auth, `Bearer ${token}`);
+    assert.equal(query.get('id'), 'eq.' + row.id);
+    assert.equal(query.get('organization_id'), 'eq.' + organization.id);
+    assert.match(query.get('select'), /documents\(id,original_filename\)/);
+  }
+  const detailPath = `${base}${path}/${olderInvoiceRows[0].id}`;
+  assert.equal((await fetch(`${detailPath}?${params}`)).status, 401);
+  assert.equal((await fetch(`${base}${path}/invalid?${params}`, { headers })).status, 400);
+  const wrongWorkspace = await fetch(`${detailPath}?organizationId=${tieIds[0]}`, { headers });
+  assert.equal(wrongWorkspace.status, 404);
+  assert.deepEqual(await wrongWorkspace.json(), { error: 'Invoice not found in this workspace.' });
 });

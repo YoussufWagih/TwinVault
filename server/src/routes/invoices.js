@@ -87,6 +87,24 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+router.get('/:invoiceId', async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.invoiceId);
+  const organizationId = z.string().uuid().safeParse(req.query.organizationId);
+  if (!id.success || !organizationId.success) {
+    return res.status(400).json({ error: 'A valid invoice and workspace are required.' });
+  }
+  try {
+    const { data, error } = await req.supabase
+      .from('invoices').select(invoiceColumns + ',documents(id,original_filename)')
+      .eq('organization_id', organizationId.data).eq('id', id.data).maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Invoice not found in this workspace.' });
+    return res.json({ invoice: data });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.post('/', async (req, res, next) => {
   return saveInvoice(req, res, next);
 });
