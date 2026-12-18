@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { checkPrivateOriginals } from '../../scripts/check-private-originals.mjs';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
@@ -153,4 +156,56 @@ test('the release migrations preserve populated baseline invoices, source files 
   assert.equal(await scalar('select count(*)::int from invoices where organization_id=$1', org), 0);
   assert.equal(await scalar('select count(*)::int from documents where organization_id=$1', org), 0);
 
+  // Separate synthetic exports: PGlite contains metadata, never file bytes.
+  // Session claims here test SQL RLS after restore, not Supabase Auth/Storage.
+  const root = await mkdtemp(join(tmpdir(), 'twinvault-local-restore-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, 'storage-export');
+  const destination = join(root, 'restored-storage');
+  await signIn(owner);
+  const filesById = new Map([[document, Buffer.from('%PDF-1.4 synthetic legacy fixture')],
+    [pair[0].original, await readFile(new URL('../../docs/fixtures/synthetic-invoice.png', import.meta.url))],
+    [pair[1].original, await readFile(new URL('../../docs/fixtures/synthetic-usd-no-date.png', import.meta.url))]]);
+  // The legacy fixture's metadata is retained; use a byte stream of the same size.
+  filesById.set(document, Buffer.concat([filesById.get(document), Buffer.alloc(82 - filesById.get(document).length, 32)]));
+  await db.exec('reset role');
+  for (const [id, bytes] of filesById) {
+    const key = await scalar('update documents set size_bytes=$2 where id=$1 returning storage_path', id, bytes.length);
+    const file = join(source, key);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  }
+  // Test both the SQL state and the separate originals on fresh destinations.
+  const metadata = await rows('select storage_path, size_bytes from documents');
+  const sealed = await checkPrivateOriginals(source, metadata);
+  assert.equal(sealed.ok, true);
+  const dbArchive = join(root, 'db.tar.gz');
+  await writeFile(dbArchive, new Uint8Array(await (await db.dumpDataDir('gzip')).arrayBuffer()), { mode: 0o600 });
+  await cp(source, destination, { recursive: true, errorOnExist: true, force: false });
+  const restored = await PGlite.create({
+    loadDataDir: new Blob([new Uint8Array(await readFile(dbArchive))]),
+    extensions: { pgcrypto },
+  });
+  t.after(() => restored.close());
+  const sql = async (q, ...args) => (await restored.query(q, args)).rows;
+  assert.equal((await checkPrivateOriginals(destination, await sql('select storage_path,size_bytes from documents'), sealed.digests)).ok, true);
+  await restored.exec('set role authenticated');
+  const setRestoredSubject = id => sql("select set_config('request.jwt.claim.sub', $1, false)", id);
+  await setRestoredSubject(owner);
+  const readable = await sql('select id,invoice_id,storage_path from documents where organization_id=$1', org);
+  assert.equal(readable.length, 3);
+  assert.equal(readable.find(row => row.id === document)?.invoice_id, invoice);
+  const readOriginal = async id => {
+    const [row] = await sql('select storage_path from documents where id=$1', id);
+    return row ? readFile(join(destination, row.storage_path)) : null;
+  };
+  for (const fixture of pair) {
+    assert.equal(readable.find(row => row.id === fixture.original)?.invoice_id, fixture.invoice);
+    assert.deepEqual(await readOriginal(fixture.original), filesById.get(fixture.original));
+  }
+  assert.deepEqual(await sql('select quantity_on_hand::int as on_hand from inventory_stock_balances where organization_id=$1 and item_id=$2 and location_id=$3', org, item, receiving), [{ on_hand: 10 }]);
+  await setRestoredSubject(otherOwner);
+  assert.deepEqual(await sql('select id from invoices where id=$1', otherInvoice), [{ id: otherInvoice }]);
+  assert.deepEqual(await sql('select id from invoices where organization_id=$1', org), []);
+  for (const id of filesById.keys()) assert.equal(await readOriginal(id), null);
 });

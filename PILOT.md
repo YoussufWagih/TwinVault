@@ -58,8 +58,12 @@ are needed for these tests.
 migrations in a disposable database, creates a synthetic invoice with a linked
 original and posted stock, then applies only the five pending migrations. It
 checks that the prior data, permissions, ledger and old API write shapes remain
-compatible. It also reverses a receipt posted before the upgrade. This is not
-a test against production data or a recovery backup.
+compatible. It also reverses a receipt posted before the upgrade. The local
+rehearsal then restores a synthetic database snapshot into a fresh PGlite
+instance, verifies a separately restored originals directory against checksums,
+checks original record links and stock, and exercises tenant filtering using
+synthetic PostgreSQL auth subjects. This is not a production backup or proof
+of Supabase sign-in, private signed URLs, or hosted object recovery.
 
 Before an approved production rollout:
 
