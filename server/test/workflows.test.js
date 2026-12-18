@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import { lineAmount } from '../../shared/invoice.js';
 
 // Exercise real migrations in a disposable PostgreSQL database. Only the pieces
 // normally supplied by the Supabase Auth and Storage services are fixtures.
@@ -251,4 +252,42 @@ test('opening stock records existing units at each location with no vendor, pric
   await scalar('select accept_workspace_invitation($1)', invitation);
   await assert.rejects(open(a, 1), { code: '42501' });
   await signIn(owner);
+});
+
+test('an importer archives its supplier invoice and resells the same SKU across two locations', async () => {
+  await signIn(owner);
+  const tenant = await scalar("select create_organization_for_current_user('Synthetic Importer QA')");
+  const item = await scalar(`insert into inventory_items(organization_id,name,sku,item_type,base_unit)
+    values ($1,'QA filters','TV-TRADE-01','traded_good','pcs') returning id`, tenant);
+  const loc = name => scalar('insert into storage_locations(organization_id,name) values ($1,$2) returning id', tenant, name);
+  const inbound = await loc('Receiving');
+  const sales = await loc('Dispatch');
+  const partner = (name, kind) => scalar(`insert into business_partners(organization_id,name,partner_type)
+    values ($1,$2,$3) returning id`, tenant, name, kind);
+  const supplier = await partner('Synthetic overseas supplier', 'supplier');
+  const buyer = await partner('Synthetic reseller', 'customer');
+  const stock = async () => Promise.all([inbound, sales].map(where => scalar(`select coalesce(sum(quantity_on_hand),0)::int
+    from inventory_stock_balances where organization_id=$1 and item_id=$2 and location_id=$3`, tenant, item, where)));
+
+  const archived = await scalar(`insert into invoices(organization_id,invoice_number,supplier_name,currency_code,net_spend)
+    values ($1,'QA-IMPORT-001','Synthetic overseas supplier','USD',120) returning id`, tenant);
+  assert.ok(archived);
+  assert.deepEqual(await stock(), [0, 0], 'Archiving must not double-count the eventual receipt');
+
+  const move = async (type, company, source, destination, currency, quantity, unitPrice) => {
+    const id = await scalar(`select create_business_transaction($1,$2,current_date,$3,$4,$5,$6,null,null,$7)`,
+      tenant, type, company, source, destination, currency, JSON.stringify([{ itemId: item, quantity, unitPrice, lineTotal: lineAmount(quantity, unitPrice) }]));
+    await scalar('select post_business_transaction($1)', id);
+    return id;
+  };
+  await move('purchase', supplier, null, inbound, 'USD', 12, 10);
+  await move('transfer', null, inbound, sales, 'EGP', 8, null);
+  const sale = await move('sale', buyer, sales, null, 'EGP', 3, 600);
+  assert.deepEqual(await stock(), [4, 5]);
+  assert.equal(await scalar('select currency_code from business_transactions where id=$1', sale), 'EGP');
+  assert.equal(await scalar('select line_total::int from business_transaction_lines where transaction_id=$1', sale), 1800);
+  await scalar('select reverse_business_transaction($1,$2)', tenant, sale);
+  assert.deepEqual(await stock(), [4, 8]);
+  assert.equal(await scalar('select currency_code from invoices where id=$1', archived), 'USD');
+  assert.equal(await scalar('select count(*)::int from production_orders where organization_id=$1', tenant), 0);
 });
