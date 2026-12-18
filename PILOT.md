@@ -46,8 +46,7 @@ are needed for these tests.
 ## Release order
 
 1. Use the integrated changes from PR #7 and confirm the current candidate SHA in Vercel. Keep the original main prototype separate.
-2. Configure preview-only environment values following the README. Keep Azure
-   credentials on the server. Use manual entry if the pilot excludes OCR.
+2. Configure preview-only environment values following the README. Release manual-first: leave `VITE_ENABLE_INVOICE_OCR` unset or false in both the frontend build and API. Keep Azure credentials server-side. Enable scanning only after an isolated hosted extraction, review, save and original-download check passes.
 3. Identify the Supabase project referenced by the currently deployed live app before any migrations. The project labeled Development is not isolated if the production frontend points to it. Use the separate staging project with settings scoped to the preview. Its existing migration ledger uses application-time IDs; original repo version IDs are in the migration names. Compare ledger entries and actual schema before attempting a CLI push or repairing metadata. Do not replay migrations based on a numeric mismatch alone. Never copy customer data to staging. Record the deployed commit and test outcomes in the pull request.
 4. Keep real supplier publication off. Only promote a reviewed build after
    the checks above have passed and production approval has been given.
@@ -65,7 +64,7 @@ a test against production data or a recovery backup.
 Before an approved production rollout:
 
 1. Verify the live deployment, database target, and exact five pending
-   migrations. Record the existing deploy as the rollback target.
+   migrations. Record the live deployment and its commit. The Dec. 18 Vercel dashboard showed production serving `092522b` from `dot/twinvault-hosted-workspace`; the configured automatic production branch displayed as `main`, which still contains the old prototype. Merging the stacked PR #7 into its review base is not a production deployment.
 2. Confirm there is a restorable database backup and a separate backup for
    private original files. [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
    exclude actual Storage files. Keep backups private and never copy live records
@@ -78,9 +77,23 @@ Before an approved production rollout:
    production-scoped settings. Do not repoint the live domain at the shared
    staging preview or push the old prototype branch.
 4. Verify the live build uses the intended production Supabase project and
-   preserves private API auth. If the deployment fails, first restore the last
-   working Vercel deployment. Leave additive database changes in place unless
-   a separate database recovery plan is approved.
+   preserves private API auth. Define the fallback before enabling writes:
+   - **Before new-format writes:** use the previous deploy only if it passed an
+     upgraded-schema smoke test and no new-format writes occurred. If that is
+     uncertain, treat it as after-write recovery.
+   - **After new-format writes:** `092522b` is not an approved fallback. It
+     omits currency from the invoice response, formats all totals with `$`,
+     and uses the printed number as a row key. First verify a compatible
+     repair or fallback in isolation; pause writes through an approved
+     maintenance procedure if needed. Do not restore the old uniqueness
+     constraint, delete valid invoices, or change the currency to force a rollback.
+   - Rehearse the exact fallback with two suppliers' `000001` records in EGP
+     and USD and distinct uploaded originals. After reload, check the correct
+     record, currency and matching bytes for each; check stock balances and
+     reversal history. Leave additive schema in place unless a separate
+     database recovery plan is approved. The local upgrade test proves
+     database links and data isolation, not a compatible old UI or recovered
+     Storage bytes.
 
 ## Verify a private-original export offline
 

@@ -122,4 +122,35 @@ test('the release migrations preserve populated baseline invoices, source files 
     { movement_reason: 'purchase_received', change: 10 },
     { movement_reason: 'transaction_reversal', change: -10 },
   ]);
+  // Records written by the new application must survive even when deploying
+  // replacement application code. Mocked storage tables prove linkage, not bytes.
+  const pair = [];
+  for (const fixture of [
+    { supplier: 'Synthetic EGP supplier', currency: 'EGP', total: 400, filename: 'egp-original.png' },
+    { supplier: 'Synthetic USD supplier', currency: 'USD', total: 755, filename: 'usd-original.png' },
+  ]) {
+    const original = await scalar(
+      `insert into documents(organization_id,storage_path,original_filename,content_type,size_bytes)
+         values ($1,$2,$3,'image/png',42) returning id`, org, `${org}/${owner}/${fixture.filename}`, fixture.filename);
+    const row = (await rows('select * from create_invoice_with_document($1::jsonb,$2)', JSON.stringify({
+      organization_id: org, invoice_number: '000001', supplier_name: fixture.supplier,
+      currency_code: fixture.currency, net_spend: fixture.total, created_by: owner,
+    }), original))[0];
+    pair.push({ ...fixture, invoice: row.id, original });
+  }
+  assert.notEqual(pair[0].invoice, pair[1].invoice);
+  for (const fixture of pair) {
+    assert.deepEqual(await rows(`
+      select i.invoice_number, i.supplier_name, i.currency_code, i.net_spend::int as total,
+             d.id as original, d.original_filename
+      from invoices i join documents d on d.invoice_id=i.id and d.organization_id=i.organization_id
+      where i.id=$1 and i.organization_id=$2`, fixture.invoice, org), [{
+      invoice_number: '000001', supplier_name: fixture.supplier, currency_code: fixture.currency,
+      total: fixture.total, original: fixture.original, original_filename: fixture.filename,
+    }]);
+  }
+  await signIn(otherOwner);
+  assert.equal(await scalar('select count(*)::int from invoices where organization_id=$1', org), 0);
+  assert.equal(await scalar('select count(*)::int from documents where organization_id=$1', org), 0);
+
 });
