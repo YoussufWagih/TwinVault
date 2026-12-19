@@ -1,4 +1,5 @@
 import { blankInvoice } from './lib/invoiceDraft.js';
+import { createDocumentUpload, finishDocumentUpload } from './lib/documentUpload.js';
 import { matchesBilingualQuery, matchesLoadedInvoiceQuery } from './lib/search.js';
 import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
@@ -403,6 +404,8 @@ setOrganizationError('');
   const [showDocumentUpload, setShowDocumentUpload] = useState(false);
   const [documentFile, setDocumentFile] = useState(null);
   const documentFileInput = useRef(null);
+  const pendingDocumentUpload = useRef(null);
+  const documentUploadInFlight = useRef(false);
   const [documentUploadBusy, setDocumentUploadBusy] = useState(false);
   const [documentUploadError, setDocumentUploadError] = useState('');
   const [documents, setDocuments] = useState([]);
@@ -518,18 +521,19 @@ setOrganizationError('');
   }, [session?.access_token, selectedOrganizationId, documentReloadKey]);
 
   const handlePasteDocument = (event) => {
-    if (documentUploadBusy) return;
+    if (documentUploadInFlight.current) return;
     const file = event.clipboardData.files[0];
     if (!file) return;
     event.preventDefault();
     if (documentFileInput.current) documentFileInput.current.value = '';
+    pendingDocumentUpload.current = null;
     setDocumentFile(file);
     setDocumentUploadError('');
   };
 
   const handleUploadDocument = async (event) => {
     event.preventDefault();
-    if (!session?.access_token || !selectedOrganizationId || !documentFile) return;
+    if (documentUploadInFlight.current || !session?.access_token || !selectedOrganizationId || !documentFile) return;
 
     const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
     const maxFileSize = 25 * 1024 * 1024;
@@ -542,54 +546,46 @@ setOrganizationError('');
       return;
     }
 
+    documentUploadInFlight.current = true;
     setDocumentUploadBusy(true);
     setDocumentUploadError('');
-    let storageClient;
-    let storagePath;
+    let attempt = pendingDocumentUpload.current;
     try {
-      storageClient = createUserStorageClient(session.access_token);
+      const storageClient = createUserStorageClient(session.access_token);
       if (!storageClient) throw new Error('Secure file storage is not configured.');
-
-      const safeFilename = documentFile.name
-        .normalize('NFKD')
-        .replace(/[^a-zA-Z0-9._-]+/g, '_')
-        .slice(-120) || 'invoice';
-      storagePath = `${selectedOrganizationId}/${session.user.id}/${crypto.randomUUID()}-${safeFilename}`;
-
-      const { error: uploadError } = await storageClient
-        .storage
-        .from('private-invoices')
-        .upload(storagePath, documentFile, {
-          contentType: documentFile.type,
-          upsert: false,
-        });
-      if (uploadError) throw uploadError;
-
-      let registered;
-      try {
-        registered = await apiRequest('/api/v1/documents', {
-          accessToken: session.access_token,
-          method: 'POST',
-          body: {
-            organizationId: selectedOrganizationId,
-            storagePath,
-            originalFilename: documentFile.name,
-            contentType: documentFile.type,
-            sizeBytes: documentFile.size,
-          },
-        });
-      } catch (metadataError) {
-        await storageClient.storage.from('private-invoices').remove([storagePath]);
-        throw metadataError;
+      if (attempt?.file !== documentFile || attempt.userId !== session.user.id
+        || attempt.organizationId !== selectedOrganizationId) {
+        attempt = createDocumentUpload(documentFile, selectedOrganizationId, session.user.id, crypto.randomUUID());
+        pendingDocumentUpload.current = attempt;
       }
 
+      const bucket = storageClient.storage.from('private-invoices');
+      const document = await finishDocumentUpload(attempt, {
+        upload: (path, file, options) => bucket.upload(path, file, options),
+        register: (body) => apiRequest('/api/v1/documents', {
+          accessToken: session.access_token,
+          method: 'POST',
+          body,
+        }),
+      });
+
+      pendingDocumentUpload.current = null;
       setDocumentFile(null);
       setShowDocumentUpload(false);
       setDocumentReloadKey((key) => key + 1);
-      if (!invoiceOcrEnabled && registered.document?.id) openManualInvoice(registered.document.id, documentFile);
+      if (!invoiceOcrEnabled && !document.invoice_id) openManualInvoice(document.id, documentFile);
     } catch (error) {
-      setDocumentUploadError(error.message || t('Could not upload this document.', 'تعذر رفع هذا المستند.'));
+      if (attempt?.stored) {
+        setDocumentReloadKey((key) => key + 1);
+        setDocumentUploadError(t(
+          "We couldn't confirm the file was added. Tap Upload file again to retry without choosing the file again.",
+          'لم نتمكن من تأكيد إضافة الملف. اضغط على «رفع الملف» مجددًا دون إعادة اختياره.',
+        ));
+      } else {
+        setDocumentUploadError(error.message || t('Could not upload this document.', 'تعذر رفع هذا المستند.'));
+      }
     } finally {
+      documentUploadInFlight.current = false;
       setDocumentUploadBusy(false);
     }
   };
@@ -1207,6 +1203,7 @@ setOrganizationError('');
               <button
                 type="button"
                 onClick={() => {
+                  pendingDocumentUpload.current = null;
                   setDocumentUploadError('');
                   setDocumentFile(null);
                   setShowDocumentUpload(true);
@@ -1746,7 +1743,7 @@ setOrganizationError('');
                 <h2 id="upload-document-title" className="text-xl font-bold text-white">{t('Upload a private invoice file', 'رفع ملف فاتورة خاص')}</h2>
                 <p className="mt-1 text-sm text-slate-400">{t('PDF, JPG, or PNG · maximum 25 MB. Files are private to this organization.', 'PDF أو JPG أو PNG · بحد أقصى 25 ميجابايت. الملفات خاصة بهذه المؤسسة.')}</p>
               </div>
-              <button type="button" onClick={() => setShowDocumentUpload(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+              <button type="button" disabled={documentUploadBusy} onClick={() => setShowDocumentUpload(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleUploadDocument} onPaste={handlePasteDocument} className="space-y-4">
               <div className="rounded-xl border border-dashed border-slate-600 bg-slate-950 p-4">
@@ -1761,6 +1758,7 @@ setOrganizationError('');
                   type="file"
                   accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                   onChange={(event) => {
+                    pendingDocumentUpload.current = null;
                     setDocumentFile(event.target.files?.[0] || null);
                     setDocumentUploadError('');
                   }}
@@ -1781,7 +1779,7 @@ setOrganizationError('');
                   : t('After uploading, enter the invoice details. Saving links the original file to the record.', 'بعد الرفع، أدخل بيانات الفاتورة. عند الحفظ يرتبط الملف الأصلي بالسجل.')}
               </div>
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
-                <button type="button" onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
+                <button type="button" disabled={documentUploadBusy} onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
                 <button type="submit" disabled={documentUploadBusy || !documentFile} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
                   {documentUploadBusy && <Loader2 className="h-4 w-4 animate-spin" />}
                   {documentUploadBusy ? t('Uploading...', 'جارٍ الرفع...') : t('Upload file', 'رفع الملف')}
