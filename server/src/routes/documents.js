@@ -68,8 +68,26 @@ router.post('/', async (req, res, next) => {
       .select(documentColumns)
       .single();
 
-    if (error) throw error;
-    return res.status(201).json({ document: data });
+    if (!error) return res.status(201).json({ document: data });
+    if (error.code !== '23505') throw error;
+
+    // The storage path is unique. A retry after a lost response can recover
+    // the same row, but only through the current user's normal RLS permissions.
+    const { data: existing, error: lookupError } = await req.supabase
+      .from('documents')
+      .select(documentColumns)
+      .eq('organization_id', input.organizationId)
+      .eq('uploaded_by', req.user.id)
+      .eq('storage_path', input.storagePath)
+      .maybeSingle();
+
+    if (lookupError) throw lookupError;
+    if (!existing || existing.original_filename !== input.originalFilename
+      || existing.content_type !== input.contentType || existing.size_bytes !== input.sizeBytes
+      || (input.invoiceId != null && input.invoiceId !== existing.invoice_id)) {
+      return res.status(409).json({ error: 'Could not confirm this file registration.' });
+    }
+    return res.json({ document: existing });
   } catch (error) {
     return next(error);
   }

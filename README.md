@@ -59,10 +59,20 @@ The browser defaults to same-origin in a production build; remove any stale
   pair without exposing any additional credential. If you explicitly set the
   backend equivalents `SUPABASE_URL` and `SUPABASE_ANON_KEY`, set both to
   the same project's public configuration.
-- For invoice OCR, set `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` and
+- Invoice OCR is off by default. For an isolated OCR test, opt in with
+  `VITE_ENABLE_INVOICE_OCR=true` in the frontend and API environments. Set
+  `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` and
   `AZURE_DOCUMENT_INTELLIGENCE_KEY` as server environment variables. Do not
   add a `VITE_` prefix. Original files still upload directly to private Supabase
-  Storage, not through a Vercel Function.
+  Storage, not through a Vercel Function. Private originals can be up to 25 MB.
+  Automatic extraction defaults to 4 MB for the Azure Free tier. Azure Free
+  also processes only the first two pages, so review every result against the
+  original. On a verified higher-capacity tier, you can set the server-only
+  `AZURE_DOCUMENT_INTELLIGENCE_MAX_FILE_MIB` to an integer from 1 to 25.
+  See [Azure service limits](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/service-limits?view=doc-intel-4.0.0).
+- TwinVault currently archives PDF, JPG and PNG, not HEIC originals. For new
+  iPhone photos, [Most Compatible camera mode](https://support.apple.com/en-eg/116944)
+  saves JPEG, or upload a PDF scan. Check the real iPhone picker separately.
 - Verify that `GET /health` returns JSON with `configured: true`, an
   unauthenticated `GET /api/v1/organizations` returns JSON with HTTP 401,
   and a signed-in test user can open its intended workspace. Complete these
@@ -130,8 +140,8 @@ These features have not all been independently verified in a production deployme
 
 ## Private pilot
 
-Apply both December 10 migrations in order to a dedicated development database
-before testing this build. The API and browser now expect the new invoice fields
+Apply the three December 10 migrations in order to a dedicated development
+database before testing this build. The API and browser now expect the new invoice fields
 and team functions. See [the pilot checklist](PILOT.md) for release checks.
 
 - Owners and admins invite employees and managers using a verified email address.
@@ -144,9 +154,10 @@ and team functions. See [the pilot checklist](PILOT.md) for release checks.
 - Invoice entry accepts a three-letter currency code. Totals use two decimal places
   and are grouped by code. Unknown historical currencies remain unspecified.
   Search and totals cover loaded pages. Use **Load more invoices** for older records.
-- Select an uploaded document while entering an invoice, or start with **Extract data**.
-  The file is linked atomically when the invoice is saved. If OCR is unavailable,
-  the manual form still works. Verify any differences such as taxes or discounts.
+- Upload an invoice to enter it manually, or choose **Enter manually** on an
+  existing unlinked original. Leave the date blank if it is missing. The file
+  is linked atomically on save. **Extract data** is only shown when scanning
+  is enabled. Review any suggestions against the original before saving.
 - Inventory covers receipts, sales, transfers, bills of materials, production
   orders and location balances. A manager, admin or owner posts stock changes.
 

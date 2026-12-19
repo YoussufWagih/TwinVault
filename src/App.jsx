@@ -1,6 +1,11 @@
+import { blankInvoice } from './lib/invoiceDraft.js';
+import { createDocumentUpload, finishDocumentUpload } from './lib/documentUpload.js';
+import { matchesBilingualQuery, matchesLoadedInvoiceQuery } from './lib/search.js';
+import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
-import { lineAmount, lineTotal, spendByCurrency, localDate } from '../shared/invoice.js';
-import React, { useState, useMemo, useEffect } from 'react';
+import PublicCompanyContact from './components/PublicCompanyContact';
+import { lineAmount, lineTotal, spendByCurrency, localDate, summarizeInvoiceMaterials, INVOICE_MATERIAL_LIMIT } from '../shared/invoice.js';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { isSupabaseConfigured, supabaseAuth, createUserStorageClient } from './lib/supabase';
 import { apiRequest } from './lib/api';
 import InventoryWorkspace from './components/InventoryWorkspace';
@@ -21,7 +26,6 @@ import {
   Briefcase,
   ArrowRightLeft,
   Filter,
-  Send,
   GraduationCap,
   Award,
   Layers,
@@ -32,76 +36,15 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// 1. BILINGUAL SEARCH ENGINE (ENGLISH + ARABIC NORMALIZATION & ALIASES)
-// ============================================================================
-
-/**
- * Normalizes Arabic text by unifying Alef variants, Teh Marbuta, Alef Maksura,
- * and stripping diacritics (Tashkeel) so queries match forgivingly.
- */
-function normalizeArabic(text) {
-  if (!text) return '';
-  return text
-    .toString()
-    .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670]/g, '') // Strip Arabic diacritics
-    .replace(/[أإآ]/g, 'ا')                // Normalize Alef
-    .replace(/ة/g, 'ه')                    // Normalize Teh Marbuta
-    .replace(/ى/g, 'ي')                    // Normalize Alef Maksura
-    .replace(/[ـ]/g, '')                   // Remove Tatweel
-    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
-    .trim();
-}
-
-/**
- * Cross-language alias dictionary mapping English <-> Arabic supply chain terms.
- */
-const BILINGUAL_ALIASES = [
-  ['cotton', 'قطن'],
-  ['organic', 'عضوي'],
-  ['bamboo', 'خيزران'],
-  ['polyester', 'بوليستر'],
-  ['recycled', 'معاد تدويره'],
-  ['packaging', 'تغليف'],
-  ['mahalla', 'المحلة', 'المحله'],
-  ['cairo', 'القاهرة', 'القاهره'],
-  ['nordstrom', 'نوردستروم'],
-  ['linen', 'كتان'],
-  ['leather', 'جلد'],
-  ['textiles', 'منسوجات', 'نسيج'],
-  ['apparel', 'ملابس'],
-  ['hm', 'h&m', 'اتش اند ام']
-];
-
-/**
- * Checks if a searchable text block matches a user query using both
- * normalized direct matching and bilingual alias expansion.
- */
-function matchesBilingualQuery(searchableText, query) {
-  if (!query || !query.trim()) return true;
-  const normText = normalizeArabic(searchableText);
-  const normQuery = normalizeArabic(query);
-  if (normText.includes(normQuery)) return true;
-
-  // Match mixed-language and multi-word searches token by token. Every query
-  // token must be represented directly or by one of its bilingual aliases.
-  const tokens = normQuery.split(/[\s,،;؛/]+/).filter(Boolean);
-  return tokens.length > 0 && tokens.every((token) => {
-    if (normText.includes(token)) return true;
-    const group = BILINGUAL_ALIASES.find((terms) =>
-      terms.map(normalizeArabic).some((term) => term === token || term.includes(token) || token.includes(term))
-    );
-    return Boolean(group && group.map(normalizeArabic).some((term) => normText.includes(term)));
-  });
-}
-
-// ============================================================================
 // 2. PUBLIC INDEX DEMO DATASET
 // ============================================================================
+
+const invoiceOcrEnabled = import.meta.env.VITE_ENABLE_INVOICE_OCR === 'true';
 
 const INITIAL_PUBLIC_FIRMS = [
   {
     id: 'PUB-01',
+    publicationStatus: 'sample',
     firmName: 'Delta Nile Apparel OEM',
     location: 'Cairo, Egypt',
     industry: 'Textiles & Apparel',
@@ -114,6 +57,7 @@ const INITIAL_PUBLIC_FIRMS = [
   },
   {
     id: 'PUB-02',
+    publicationStatus: 'sample',
     firmName: 'Mediterranean Looms Ltd.',
     location: 'Alexandria, Egypt',
     industry: 'Textiles & Apparel',
@@ -126,6 +70,7 @@ const INITIAL_PUBLIC_FIRMS = [
   },
   {
     id: 'PUB-03',
+    publicationStatus: 'sample',
     firmName: 'Pharos Pack & Print',
     location: 'Alexandria, Egypt',
     industry: 'Sustainable Packaging',
@@ -139,29 +84,54 @@ const INITIAL_PUBLIC_FIRMS = [
 ];
 
 // ============================================================================
-function blankInvoice() {
-  return {
-    currencyCode: '', sourceDocumentId: null,
-    invoiceNumber: '',
-    invoiceDate: '',
-    buyerName: '',
-    supplierName: '',
-    factoryName: '',
-    factoryRegion: '',
-    material: '',
-    sku: '',
-    unitCost: '',
-    netSpend: '',
-    marginPercent: '',
-    industry: '',
-    capacity: '',
-    ocrNotes: '',
-    lineItems: [],
-  };
-}
-
 // 3. MAIN APPLICATION COMPONENT
 // ============================================================================
+
+function DraftSourceImage({ file, label }) {
+  const loadLocalPhoto = React.useCallback(image => {
+    const url = URL.createObjectURL(file);
+    image.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <details className="rounded-lg border border-slate-700 p-3">
+    <summary className="cursor-pointer text-sm font-semibold text-slate-200">{label}</summary>
+    <img ref={loadLocalPhoto} alt={file.name} className="mt-3 w-full rounded-lg" />
+  </details>;
+}
+
+function toInvoiceRecord(row) {
+  const date = row.invoice_date || ''; // Never present the record creation date as the invoice date.
+  return {
+    id: row.invoice_number || row.id,
+    dbId: row.id,
+    organizationId: row.organization_id,
+    updatedAt: row.updated_at,
+    date,
+    year: date ? date.slice(0, 4) : '',
+    buyer: row.buyer_name || '',
+    factory: row.factory_name || '',
+    factoryRegion: row.factory_region || '',
+    material: row.material || '',
+    sku: row.sku || '',
+    unitCost: row.unit_cost == null ? null : Number(row.unit_cost),
+    netSpend: row.net_spend == null ? null : Number(row.net_spend),
+    currencyCode: row.currency_code,
+    documents: row.documents || [],
+    margin: row.margin_percent == null ? null : Number(row.margin_percent),
+    capacity: row.capacity || '',
+    tags: row.private_tags || [],
+    ocrNotes: row.ocr_notes || '',
+    lineItems: Array.isArray(row.line_items) ? row.line_items : [],
+    firmName: row.supplier_name || '',
+    firmLocation: '',
+    industry: row.industry || '',
+    certifications: row.certifications || [],
+    internships: row.internships || [],
+    // Publication persistence is not integrated yet; never infer that a
+    // record is public just because it exists in the private invoice table.
+    syncedToPublic: false,
+  };
+}
 
 // Remount the private workspace on identity or company changes. Discard all
 // drafts, previews and pending request callbacks from the previous workspace.
@@ -313,9 +283,11 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
         if (data.session) {
           setSession(data.session);
         } else {
-          setAuthNotice(isArabic
-            ? 'تم إنشاء الحساب. تحقق من بريدك الإلكتروني لتأكيده، ثم سجّل الدخول.'
-            : 'Account created. Check your email to confirm it, then sign in.');
+          // Supabase can return the same no-session response for an existing account.
+          setAuthNotice(t(
+            'If you’re new to TwinVault, check your email for a confirmation link. If you already have an account, sign in or reset your password.',
+            'إذا كنت تستخدم TwinVault لأول مرة، فتحقق من بريدك الإلكتروني بحثًا عن رابط التأكيد. إذا كان لديك حساب بالفعل، فسجّل الدخول أو أعد تعيين كلمة المرور.',
+          ));
           setAuthMode('signin');
         }
       } else {
@@ -340,8 +312,14 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
     if (error) setAuthError(error.message);
     else {
       setSession(null);
+      setShowInvoiceForm(false);
+      setInvoiceEditTarget(null);
+      setInvoiceDeleteTarget(null);
+      setInvoiceForm(blankInvoice());
       setPrivateRecords([]);
       setSelectedRecord(null);
+      setInvoiceReceipt(null);
+      setDraftSource(null);
       setActiveApp('vault');
     }
   };
@@ -405,13 +383,29 @@ setOrganizationError('');
   const [vaultQuery, setVaultQuery] = useState('');
   const [vaultFilter, setVaultFilter] = useState('all');
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [invoiceReceipt, setInvoiceReceipt] = useState(null);
+  const [invoiceOpening, setInvoiceOpening] = useState(false);
+  const [invoiceOpenError, setInvoiceOpenError] = useState(null);
+  const [draftSource, setDraftSource] = useState(null);
+  const privateViewKey = JSON.stringify([session?.user?.id, selectedOrganizationId]);
+  const currentReceipt = invoiceReceipt?.scope === privateViewKey ? invoiceReceipt : null;
   const [syncFeedback, setSyncFeedback] = useState(null);
   const [pendingPublish, setPendingPublish] = useState(null);
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [invoiceSaving, setInvoiceSaving] = useState(false);
+  const [invoiceEditTarget, setInvoiceEditTarget] = useState(null);
+  const [invoiceDeleteTarget, setInvoiceDeleteTarget] = useState(null);
+  const [invoiceDeleting, setInvoiceDeleting] = useState(false);
+  const [invoiceDeleteError, setInvoiceDeleteError] = useState('');
+  const invoiceRole = organizations.find(m => m.organizations?.id === selectedOrganizationId)?.role;
+  const canEditInvoice = ['owner', 'admin', 'manager'].includes(invoiceRole);
+  const canDeleteInvoice = ['owner', 'admin'].includes(invoiceRole);
   const [invoiceFormError, setInvoiceFormError] = useState('');
   const [showDocumentUpload, setShowDocumentUpload] = useState(false);
   const [documentFile, setDocumentFile] = useState(null);
+  const documentFileInput = useRef(null);
+  const pendingDocumentUpload = useRef(null);
+  const documentUploadInFlight = useRef(false);
   const [documentUploadBusy, setDocumentUploadBusy] = useState(false);
   const [documentUploadError, setDocumentUploadError] = useState('');
   const [documents, setDocuments] = useState([]);
@@ -444,7 +438,6 @@ setOrganizationError('');
   const [certFilter, setCertFilter] = useState('All');
   const [internshipsOnly, setInternshipsOnly] = useState(false);
   const [selectedFirm, setSelectedFirm] = useState(null);
-  const [dossierActionMsg, setDossierActionMsg] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -464,8 +457,6 @@ setOrganizationError('');
         setPrivateRecords([]);
         setMoreInvoices(false);
       }
-      setSelectedRecord(null);
-
       try {
         const result = await apiRequest(
           `/api/v1/invoices?offset=${invoiceOffset}&organizationId=${encodeURIComponent(selectedOrganizationId)}`,
@@ -474,37 +465,7 @@ setOrganizationError('');
 
         if (cancelled) return;
 
-        const records = (result.invoices || []).map((row) => {
-          const date = row.invoice_date || ''; // Never present the record creation date as the invoice date.
-          return {
-            id: row.invoice_number || row.id,
-            dbId: row.id,
-            date,
-            year: date ? date.slice(0, 4) : '',
-            buyer: row.buyer_name || '',
-            factory: row.factory_name || '',
-            factoryRegion: row.factory_region || '',
-            material: row.material || '',
-            sku: row.sku || '',
-            unitCost: row.unit_cost == null ? null : Number(row.unit_cost),
-            netSpend: row.net_spend == null ? null : Number(row.net_spend),
-            currencyCode: row.currency_code,
-            documents: row.documents || [],
-            margin: row.margin_percent == null ? null : Number(row.margin_percent),
-            capacity: row.capacity || '',
-            tags: row.private_tags || [],
-            ocrNotes: row.ocr_notes || '',
-            lineItems: Array.isArray(row.line_items) ? row.line_items : [],
-            firmName: row.supplier_name || '',
-            firmLocation: '',
-            industry: row.industry || '',
-            certifications: row.certifications || [],
-            internships: row.internships || [],
-            // Publication persistence is not integrated yet; never infer that a
-            // record is public just because it exists in the private invoice table.
-            syncedToPublic: false,
-          };
-        });
+        const records = (result.invoices || []).map(toInvoiceRecord);
 
         setPrivateRecords(previous => {
           if (!invoiceOffset) return records;
@@ -559,9 +520,20 @@ setOrganizationError('');
     return () => { cancelled = true; };
   }, [session?.access_token, selectedOrganizationId, documentReloadKey]);
 
+  const handlePasteDocument = (event) => {
+    if (documentUploadInFlight.current) return;
+    const file = event.clipboardData.files[0];
+    if (!file) return;
+    event.preventDefault();
+    if (documentFileInput.current) documentFileInput.current.value = '';
+    pendingDocumentUpload.current = null;
+    setDocumentFile(file);
+    setDocumentUploadError('');
+  };
+
   const handleUploadDocument = async (event) => {
     event.preventDefault();
-    if (!session?.access_token || !selectedOrganizationId || !documentFile) return;
+    if (documentUploadInFlight.current || !session?.access_token || !selectedOrganizationId || !documentFile) return;
 
     const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
     const maxFileSize = 25 * 1024 * 1024;
@@ -574,75 +546,66 @@ setOrganizationError('');
       return;
     }
 
+    documentUploadInFlight.current = true;
     setDocumentUploadBusy(true);
     setDocumentUploadError('');
-    let storageClient;
-    let storagePath;
+    let attempt = pendingDocumentUpload.current;
     try {
-      storageClient = createUserStorageClient(session.access_token);
+      const storageClient = createUserStorageClient(session.access_token);
       if (!storageClient) throw new Error('Secure file storage is not configured.');
-
-      const safeFilename = documentFile.name
-        .normalize('NFKD')
-        .replace(/[^a-zA-Z0-9._-]+/g, '_')
-        .slice(-120) || 'invoice';
-      storagePath = `${selectedOrganizationId}/${session.user.id}/${crypto.randomUUID()}-${safeFilename}`;
-
-      const { error: uploadError } = await storageClient
-        .storage
-        .from('private-invoices')
-        .upload(storagePath, documentFile, {
-          contentType: documentFile.type,
-          upsert: false,
-        });
-      if (uploadError) throw uploadError;
-
-      try {
-        await apiRequest('/api/v1/documents', {
-          accessToken: session.access_token,
-          method: 'POST',
-          body: {
-            organizationId: selectedOrganizationId,
-            storagePath,
-            originalFilename: documentFile.name,
-            contentType: documentFile.type,
-            sizeBytes: documentFile.size,
-          },
-        });
-      } catch (metadataError) {
-        await storageClient.storage.from('private-invoices').remove([storagePath]);
-        throw metadataError;
+      if (attempt?.file !== documentFile || attempt.userId !== session.user.id
+        || attempt.organizationId !== selectedOrganizationId) {
+        attempt = createDocumentUpload(documentFile, selectedOrganizationId, session.user.id, crypto.randomUUID());
+        pendingDocumentUpload.current = attempt;
       }
 
+      const bucket = storageClient.storage.from('private-invoices');
+      const document = await finishDocumentUpload(attempt, {
+        upload: (path, file, options) => bucket.upload(path, file, options),
+        register: (body) => apiRequest('/api/v1/documents', {
+          accessToken: session.access_token,
+          method: 'POST',
+          body,
+        }),
+      });
+
+      pendingDocumentUpload.current = null;
       setDocumentFile(null);
       setShowDocumentUpload(false);
       setDocumentReloadKey((key) => key + 1);
+      if (!invoiceOcrEnabled && !document.invoice_id) openManualInvoice(document.id, documentFile);
     } catch (error) {
-      setDocumentUploadError(error.message || t('Could not upload this document.', 'تعذر رفع هذا المستند.'));
+      if (attempt?.stored) {
+        setDocumentReloadKey((key) => key + 1);
+        setDocumentUploadError(t(
+          "We couldn't confirm the file was added. Tap Upload file again to retry without choosing the file again.",
+          'لم نتمكن من تأكيد إضافة الملف. اضغط على «رفع الملف» مجددًا دون إعادة اختياره.',
+        ));
+      } else {
+        setDocumentUploadError(error.message || t('Could not upload this document.', 'تعذر رفع هذا المستند.'));
+      }
     } finally {
+      documentUploadInFlight.current = false;
       setDocumentUploadBusy(false);
     }
   };
 
   const handleDownloadDocument = async (documentId) => {
-    const downloadTab = window.open('about:blank', '_blank');
     setDocumentDownloadError('');
     try {
       const result = await apiRequest(`/api/v1/documents/${documentId}/download`, {
         accessToken: session.access_token,
       });
-      if (downloadTab) {
-        downloadTab.location.href = result.signedUrl;
-      } else {
-        window.location.assign(result.signedUrl);
-      }
+      // Storage already returns this signed URL as an attachment. Starting it
+      // in the current tab avoids leaving a blank popup on mobile and desktop.
+      window.location.assign(result.signedUrl);
     } catch (error) {
-      if (downloadTab) downloadTab.close();
       setDocumentDownloadError(error.message || t('Could not download this file.', 'تعذر تنزيل هذا الملف.'));
     }
   };
 
   const handleExtractDocument = async (documentId) => {
+    if (!invoiceOcrEnabled) return;
     setOcrBusyDocumentId(documentId);
     setDocumentOcrError('');
     try {
@@ -663,11 +626,9 @@ setOrganizationError('');
       }
       const calculatedTotal = lineTotal(extractedLineItems);
       setConfirmedInvoice(null);
-      const materials = [...new Set(
-        extractedLineItems.map((item) => item.description.trim()).filter(Boolean)
-      )];
       setInvoiceForm({
         sourceDocumentId: documentId,
+        hasOcrSuggestions: true,
         currencyCode: String(extracted.currencyCode || '').trim().toUpperCase(),
         invoiceNumber: extracted.invoiceNumber || '',
         invoiceDate: extracted.invoiceDate || '',
@@ -675,7 +636,7 @@ setOrganizationError('');
         supplierName: extracted.supplierName || '',
         factoryName: '',
         factoryRegion: '',
-        material: materials.length ? materials.join(', ') : (extracted.material || ''),
+        material: summarizeInvoiceMaterials(extractedLineItems, extracted.material),
         sku: '',
         // Do not copy the first product's price into a multi-product invoice header.
         unitCost: extractedLineItems.length > 1
@@ -690,18 +651,95 @@ setOrganizationError('');
         ocrNotes: extracted.rawText || '',
         lineItems: extractedLineItems,
       });
+      setInvoiceEditTarget(null);
       setInvoiceFormError('');
       setShowInvoiceForm(true);
     } catch (error) {
-      setDocumentOcrError(error.message || t('Could not extract this invoice.', 'تعذر استخراج بيانات هذه الفاتورة.'));
+      const arabicOcrFallback = {
+        OCR_PDF_UNREADABLE: 'تعذر التحقق من عدد صفحات ملف PDF.',
+        OCR_PDF_PAGE_LIMIT: 'يدعم استخراج البيانات تلقائيًا ملفات PDF حتى صفحتين فقط.',
+        OCR_IMAGE_FORMAT: 'لا يتطابق الملف المحفوظ مع تنسيق الصورة.',
+        OCR_INCOMPLETE: 'تعذر التحقق من قراءة جميع الصفحات.',
+      }[error.code];
+      setDocumentOcrError(isArabic && arabicOcrFallback
+        ? `${arabicOcrFallback} لا يزال الملف الأصلي محفوظًا. اختر إدخال يدوي لربطه بالفاتورة.`
+        : (error.message || t('Could not extract this invoice.', 'تعذر استخراج بيانات هذه الفاتورة.')));
     } finally {
       setOcrBusyDocumentId(null);
     }
   };
 
-  const handleCreateInvoice = async (event) => {
+  const openSavedInvoice = async (id) => {
+    if (!session?.access_token || !selectedOrganizationId || invoiceOpening) return;
+    setInvoiceOpenError(null);
+    setDocumentDownloadError('');
+    setInvoiceOpening(true);
+    try {
+      const { invoice } = await apiRequest(
+        `/api/v1/invoices/${encodeURIComponent(id)}?organizationId=${encodeURIComponent(selectedOrganizationId)}`,
+        { accessToken: session.access_token }
+      );
+      if (invoice?.id !== id || invoice?.organization_id !== selectedOrganizationId) {
+        throw new Error('Invoice lookup did not return the requested record.');
+      }
+      setSyncFeedback(null);
+      setSelectedRecord({ ...toInvoiceRecord(invoice), viewScope: privateViewKey });
+    } catch {
+      setInvoiceOpenError({ scope: privateViewKey });
+    } finally {
+      setInvoiceOpening(false);
+    }
+  };
+
+  const openManualInvoice = (sourceDocumentId = null, file = null) => {
+    setDraftSource(file ? { id: sourceDocumentId, file, scope: privateViewKey } : null);
+    setDocumentDownloadError('');
+    setInvoiceFormError('');
+    setConfirmedInvoice(null);
+    setInvoiceEditTarget(null);
+    setInvoiceForm(blankInvoice(sourceDocumentId));
+    setShowInvoiceForm(true);
+  };
+
+  const openInvoiceEdit = (record) => {
+    setDraftSource(null);
+    setInvoiceEditTarget(record);
+    setInvoiceForm(editInvoiceDraft(record));
+    setConfirmedInvoice(null);
+    setInvoiceFormError('');
+    setSelectedRecord(null);
+    setShowInvoiceForm(true);
+  };
+
+  const handleDeleteInvoice = async () => {
+    const record = invoiceDeleteTarget;
+    if (!record || invoiceDeleting || !session?.access_token || !canDeleteInvoice
+      || record.organizationId !== selectedOrganizationId) return;
+    setInvoiceDeleting(true);
+    setInvoiceDeleteError('');
+    try {
+      const result = await apiRequest(`/api/v1/invoices/${record.dbId}`, {
+        accessToken: session.access_token,
+        method: 'DELETE',
+        body: { organizationId: record.organizationId, updatedAt: record.updatedAt },
+      });
+      if (result.deletedId !== record.dbId) throw new Error('The server did not confirm deletion.');
+      setInvoiceDeleteTarget(null);
+      setInvoiceReceipt(previous => previous?.id === record.dbId ? null : previous);
+      setSelectedRecord(null);
+      setInvoiceOffset(0);
+      setInvoiceReloadKey(key => key + 1);
+    } catch (error) {
+      setInvoiceDeleteError(error.message || t('Could not delete this invoice.', 'تعذر حذف هذه الفاتورة.'));
+    } finally {
+      setInvoiceDeleting(false);
+    }
+  };
+
+  const handleSaveInvoice = async (event) => {
     event.preventDefault();
-    if (!session?.access_token || !selectedOrganizationId) return;
+    if (!session?.access_token || !selectedOrganizationId || invoiceSaving
+      || (invoiceEditTarget && (!canEditInvoice || invoiceEditTarget.organizationId !== selectedOrganizationId))) return;
 
     setInvoiceSaving(true);
     setInvoiceFormError('');
@@ -710,13 +748,13 @@ setOrganizationError('');
         const normalized = String(value ?? '').trim();
         return normalized === '' ? null : Number(normalized);
       };
-      const result = await apiRequest('/api/v1/invoices', {
+      const result = await apiRequest(invoiceEditTarget ? `/api/v1/invoices/${invoiceEditTarget.dbId}` : '/api/v1/invoices', {
         accessToken: session.access_token,
-        method: 'POST',
+        method: invoiceEditTarget ? 'PATCH' : 'POST',
         body: {
           organizationId: selectedOrganizationId,
           currencyCode: invoiceForm.currencyCode.trim().toUpperCase() || null,
-          sourceDocumentId: invoiceForm.sourceDocumentId,
+          ...(invoiceEditTarget ? { updatedAt: invoiceEditTarget.updatedAt } : { sourceDocumentId: invoiceForm.sourceDocumentId }),
           confirmAdjustedTotal: hasAdjustment && confirmed,
           invoiceNumber: invoiceForm.invoiceNumber.trim(),
           invoiceDate: invoiceForm.invoiceDate || null,
@@ -741,8 +779,20 @@ setOrganizationError('');
         },
       });
 
-      if (!result.invoice) throw new Error('The invoice was not returned by the server.');
+      if (!result.invoice?.id || result.invoice.organization_id !== selectedOrganizationId) {
+        throw new Error('The invoice was not returned by the server.');
+      }
+      const sourceId = invoiceForm.sourceDocumentId;
+      const sourceName = draftSource?.id === sourceId ? draftSource.file.name
+        : documents.find(doc => doc.id === sourceId)?.original_filename;
+      const sources = invoiceEditTarget?.documents || (sourceId ? [{ id: sourceId, original_filename: sourceName || t('Original file', 'الملف الأصلي') }] : []);
+      setInvoiceReceipt({ id: result.invoice.id, number: result.invoice.invoice_number, scope: privateViewKey });
+      setDocumentDownloadError('');
+      setSyncFeedback(null);
+      setSelectedRecord({ ...toInvoiceRecord({ ...result.invoice, documents: sources }), viewScope: privateViewKey, justSaved: true });
+      setDraftSource(null);
       setInvoiceForm(blankInvoice());
+      setInvoiceEditTarget(null);
       setInvoiceOffset(0);
       setVaultQuery('');
       setVaultFilter('all');
@@ -765,19 +815,7 @@ setOrganizationError('');
       if (vaultFilter === 'private' && rec.syncedToPublic) return false;
       if (/^[0-9]{4}$/.test(vaultFilter) && rec.year !== vaultFilter) return false;
 
-      const searchable = [
-        rec.id,
-        rec.buyer,
-        rec.factory,
-        rec.factoryRegion,
-        rec.material,
-        rec.sku,
-        rec.firmName,
-        rec.ocrNotes,
-        ...(rec.tags || [])
-      ].join(' ');
-
-      return matchesBilingualQuery(searchable, vaultQuery);
+      return matchesLoadedInvoiceQuery(rec, vaultQuery);
     });
   }, [privateRecords, vaultQuery, vaultFilter]);
 
@@ -802,6 +840,7 @@ setOrganizationError('');
     // Only these explicitly selected fields may cross the private/public boundary.
     // Never copy tags, OCR notes, buyer, factory, SKU, prices, spend, or margin.
     const approvedProfile = {
+      publicationStatus: 'local-preview',
       firmName: record.firmName,
       location: record.firmLocation,
       industry: record.industry,
@@ -827,6 +866,8 @@ setOrganizationError('');
             certifications: Array.from(new Set([...firm.certifications, ...approvedProfile.certifications])),
             openInternships: Array.from(new Set([...firm.openInternships, ...approvedProfile.openInternships])),
             approvalDate: approvedProfile.approvalDate,
+            publicationStatus: approvedProfile.publicationStatus,
+            publicContacts: undefined,
             // Clear legacy hidden metadata that may have been copied from private tags.
             arabicKeywords: ''
           };
@@ -1050,7 +1091,7 @@ setOrganizationError('');
     {!organizationLoading && !organizationLoadError && session?.access_token && (
       <WorkspaceTeam workspaceId={selectedOrganizationId} accessToken={session.access_token}
         memberships={organizations} t={t} onSelect={selectWorkspace}
-        locked={Boolean(ocrBusyDocumentId || invoiceSaving || documentUploadBusy || organizationBusy)} />
+        locked={Boolean(ocrBusyDocumentId || invoiceSaving || invoiceDeleting || documentUploadBusy || organizationBusy)} />
     )}
     {organizationLoading ? (
       <section className="min-h-[50vh] flex flex-col items-center justify-center text-center">
@@ -1162,6 +1203,7 @@ setOrganizationError('');
               <button
                 type="button"
                 onClick={() => {
+                  pendingDocumentUpload.current = null;
                   setDocumentUploadError('');
                   setDocumentFile(null);
                   setShowDocumentUpload(true);
@@ -1174,12 +1216,7 @@ setOrganizationError('');
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setInvoiceFormError('');
-                  setConfirmedInvoice(null);
-                  setInvoiceForm({ ...blankInvoice(), invoiceDate: localDate() });
-                  setShowInvoiceForm(true);
-                }}
+                onClick={() => openManualInvoice()}
                 disabled={!selectedOrganizationId}
                 className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-950/20"
               >
@@ -1245,6 +1282,15 @@ setOrganizationError('');
             </div>
           </div>
 
+          {currentReceipt && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-700 p-3 text-sm text-emerald-200">
+              <span role="status">{t('Invoice saved:', 'تم حفظ الفاتورة:')} <bdi>{currentReceipt.number}</bdi></span>
+              <button type="button" disabled={invoiceOpening} onClick={() => openSavedInvoice(currentReceipt.id)}
+                className="rounded-lg bg-slate-800 px-3 py-2 font-semibold disabled:opacity-60">{t('Open saved invoice', 'فتح الفاتورة المحفوظة')}</button>
+            </div>
+          )}
+          {invoiceOpenError?.scope === privateViewKey && <p role="alert" className="text-sm text-red-400">{t('Could not open the invoice. Try again or reload the workspace.', 'تعذر فتح الفاتورة. حاول مرة أخرى أو أعد تحميل مساحة العمل.')}</p>}
+
           {/* Private uploaded invoice files */}
           <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-3">
@@ -1268,16 +1314,31 @@ setOrganizationError('');
                       <p className="text-sm text-slate-200 truncate">{doc.original_filename}</p>
                       <p className="text-[11px] text-slate-500">{(doc.size_bytes / (1024 * 1024)).toFixed(2)} MB · {doc.created_at.slice(0, 10)}</p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                    <button
+                    <div className="flex flex-wrap items-center gap-2">
+                    {!doc.invoice_id && (
+                      <button
+                        type="button"
+                        onClick={() => openManualInvoice(doc.id)}
+                        disabled={Boolean(ocrBusyDocumentId)}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+                      >
+                        {t('Enter manually', 'إدخال يدوي')}
+                      </button>
+                    )}
+                    {doc.invoice_id && <button type="button" disabled={invoiceOpening || documentLoading}
+                      onClick={() => openSavedInvoice(doc.invoice_id)}
+                      className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-60">
+                      {t('Open linked invoice', 'فتح الفاتورة المرتبطة')}
+                    </button>}
+                    {invoiceOcrEnabled && !doc.invoice_id && <button
                       type="button"
                       onClick={() => handleExtractDocument(doc.id)}
-                      disabled={Boolean(ocrBusyDocumentId || doc.invoice_id)}
+                      disabled={Boolean(ocrBusyDocumentId)}
                       className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-3 py-2 text-xs font-semibold text-white"
                     >
                       {ocrBusyDocumentId === doc.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-                      {doc.invoice_id ? t('Linked', 'مرتبط') : ocrBusyDocumentId === doc.id ? t('Extracting...', 'جارٍ الاستخراج...') : t('Extract data', 'استخراج البيانات')}
-                    </button>
+                      {ocrBusyDocumentId === doc.id ? t('Extracting...', 'جارٍ الاستخراج...') : t('Extract data', 'استخراج البيانات')}
+                    </button>}
                     <button
                       type="button"
                       onClick={() => handleDownloadDocument(doc.id)}
@@ -1405,14 +1466,17 @@ setOrganizationError('');
                   ) : (
                     filteredPrivateRecords.map((rec) => (
                       <tr
-                        key={rec.id}
+                        key={rec.dbId}
                         onClick={() => {
                           setSelectedRecord(rec);
                           setSyncFeedback(null);
                         }}
                         className="hover:bg-slate-800/50 transition-colors cursor-pointer"
                       >
-                        <td className="py-3.5 px-4 font-mono text-xs text-indigo-300 font-semibold">{rec.id}</td>
+                        <td className="py-3.5 px-4 text-xs">
+                          <div className="font-mono font-semibold text-indigo-300">{rec.id}</div>
+                          <div className="mt-1 text-slate-300">{rec.firmName || t('Supplier not recorded', 'المورد غير مسجل')}</div>
+                        </td>
                         <td className="py-3.5 px-4 text-slate-300 text-xs">{rec.date}</td>
                         <td className="py-3.5 px-4 font-medium text-white">{rec.buyer}</td>
                         <td className="py-3.5 px-4 text-slate-300">
@@ -1454,18 +1518,18 @@ setOrganizationError('');
      </main>
       )}
 
-      {showInvoiceForm && activeApp === 'vault' && (
+      {showInvoiceForm && activeApp === 'vault' && (!invoiceEditTarget || invoiceEditTarget.organizationId === selectedOrganizationId) && (
         <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div role="dialog" aria-modal="true" aria-labelledby="add-invoice-title" className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h2 id="add-invoice-title" className="text-xl font-bold text-white">{t('Add private invoice', 'إضافة فاتورة خاصة')}</h2>
+                <h2 id="add-invoice-title" className="text-xl font-bold text-white">{invoiceEditTarget ? t('Edit private invoice', 'تعديل فاتورة خاصة') : t('Add private invoice', 'إضافة فاتورة خاصة')}</h2>
                 <p className="mt-1 text-sm text-slate-400">{t('Save this record to the selected company workspace.', 'احفظ هذا السجل في مساحة عمل الشركة المحددة.')}</p>
               </div>
-              <button type="button" onClick={() => setShowInvoiceForm(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+              <button type="button" disabled={invoiceSaving} onClick={() => { setShowInvoiceForm(false); setDraftSource(null); }} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleCreateInvoice} className="space-y-5">
-              <label className="block text-xs font-semibold text-slate-300">
+            <form onSubmit={handleSaveInvoice} className="space-y-5">
+              {!invoiceEditTarget && <label className="block text-xs font-semibold text-slate-300">
                 {t('Source file (optional)', 'الملف الأصلي (اختياري)')}
                 <select className="mt-2 block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm"
                   value={invoiceForm.sourceDocumentId || ''}
@@ -1474,12 +1538,29 @@ setOrganizationError('');
                   {documents.filter(doc => !doc.invoice_id).map(doc =>
                     <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}
                 </select>
-              </label>
-              {invoiceForm.sourceDocumentId && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>}
+              </label>}
+              {invoiceForm.sourceDocumentId && !invoiceEditTarget && (
+                <div className="space-y-2">
+                  {draftSource?.scope === privateViewKey && draftSource.id === invoiceForm.sourceDocumentId
+                    && ['image/jpeg', 'image/png'].includes(draftSource.file.type) &&
+                    <DraftSourceImage file={draftSource.file} label={t('View original photo', 'عرض الصورة الأصلية')} />}
+                  <button type="button" onClick={() => handleDownloadDocument(invoiceForm.sourceDocumentId)}
+                    className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200">
+                    {t('Download original', 'تحميل الأصل')}
+                  </button>
+                  {documentDownloadError && <p role="alert" className="text-sm text-red-300">{documentDownloadError}</p>}
+                </div>
+              )}
+              {invoiceForm.hasOcrSuggestions && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">{t('OCR suggestions must be checked against the original invoice before saving. Arabic and English text may both appear.', 'يجب مراجعة اقتراحات التعرف الضوئي ومقارنتها بالفاتورة الأصلية قبل الحفظ. قد يظهر النص بالعربية والإنجليزية.')}</p>}
+              {invoiceForm.sourceDocumentId && !invoiceForm.hasOcrSuggestions && !invoiceEditTarget && (
+                <p className="rounded-lg border border-slate-700 p-3 text-xs text-slate-300">
+                  {t('Original file uploaded privately. Enter the details from the invoice; leave the date blank if it isn’t shown.', 'تم رفع الملف الأصلي بشكل خاص. أدخل بيانات الفاتورة واترك التاريخ فارغًا إذا لم يظهر فيها.')}
+                </p>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
                   ['invoiceNumber', 'Invoice number', 'رقم الفاتورة', true],
-                  ['invoiceDate', 'Invoice date', 'تاريخ الفاتورة', false, 'date'],
+                  ['invoiceDate', 'Invoice date (optional)', 'تاريخ الفاتورة (اختياري)', false, 'date'],
                   ['currencyCode', 'Currency code (EGP, USD…)', 'رمز العملة مثل EGP أو USD', true],
                   ['buyerName', 'Buyer name', 'اسم المشتري'],
                   ['supplierName', 'Supplier name', 'اسم المورد'],
@@ -1500,7 +1581,7 @@ setOrganizationError('');
                       type={type || 'text'}
                       required={Boolean(required)}
                       pattern={key === 'currencyCode' ? '[A-Za-z]{3}' : undefined}
-                      maxLength={key === 'currencyCode' ? 3 : undefined}
+                      maxLength={key === 'currencyCode' ? 3 : key === 'material' ? INVOICE_MATERIAL_LIMIT : undefined}
                       min={type === 'number' ? '0' : undefined}
                       max={key === 'marginPercent' ? '100' : undefined}
                       step={type === 'number' ? 'any' : undefined}
@@ -1552,8 +1633,7 @@ setOrganizationError('');
                               const lineItems = current.lineItems.map((line, lineIndex) => lineIndex === index
                                 ? { ...line, description: event.target.value, descriptionConfidence: null }
                                 : line);
-                              const materials = [...new Set(lineItems.map((line) => String(line.description ?? '').trim()).filter(Boolean))];
-                              return { ...current, lineItems, material: materials.join(', ') };
+                              return { ...current, lineItems, material: summarizeInvoiceMaterials(lineItems) };
                             })}
                             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-white"
                           />
@@ -1600,12 +1680,11 @@ setOrganizationError('');
                             type="button"
                             onClick={() => setInvoiceForm((current) => {
                               const lineItems = current.lineItems.filter((_, lineIndex) => lineIndex !== index);
-                              const materials = [...new Set(lineItems.map((line) => String(line.description ?? '').trim()).filter(Boolean))];
                               const total = lineTotal(lineItems);
                               return {
                                 ...current,
                                 lineItems,
-                                material: materials.join(', '),
+                                material: summarizeInvoiceMaterials(lineItems),
                                 netSpend: current.netSpend !== '' && Number(current.netSpend) !== lineTotal(current.lineItems)
                                     ? current.netSpend : String(total ?? ''),
                               };
@@ -1622,7 +1701,7 @@ setOrganizationError('');
                 )}
               </section>
               <div>
-                <label htmlFor="invoice-ocr-notes" className="mb-1.5 block text-xs font-semibold text-slate-300">{t('Extracted text (reviewable)', 'النص المستخرج (قابل للمراجعة)')}</label>
+                <label htmlFor="invoice-ocr-notes" className="mb-1.5 block text-xs font-semibold text-slate-300">{invoiceForm.hasOcrSuggestions ? t('Extracted text (reviewable)', 'النص المستخرج (قابل للمراجعة)') : t('Invoice notes (optional)', 'ملاحظات الفاتورة (اختياري)')}</label>
                 <textarea
                   id="invoice-ocr-notes"
                   dir="auto"
@@ -1645,7 +1724,7 @@ setOrganizationError('');
               </label>}
               {invoiceFormError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{invoiceFormError}</p>}
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
-                <button type="button" onClick={() => setShowInvoiceForm(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
+                <button type="button" disabled={invoiceSaving} onClick={() => { setShowInvoiceForm(false); setDraftSource(null); }} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
                 <button type="submit" disabled={invoiceSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
                   {invoiceSaving && <Loader2 className="h-4 w-4 animate-spin" />}
                   {invoiceSaving ? t('Saving...', 'جارٍ الحفظ...') : t('Save invoice', 'حفظ الفاتورة')}
@@ -1664,31 +1743,43 @@ setOrganizationError('');
                 <h2 id="upload-document-title" className="text-xl font-bold text-white">{t('Upload a private invoice file', 'رفع ملف فاتورة خاص')}</h2>
                 <p className="mt-1 text-sm text-slate-400">{t('PDF, JPG, or PNG · maximum 25 MB. Files are private to this organization.', 'PDF أو JPG أو PNG · بحد أقصى 25 ميجابايت. الملفات خاصة بهذه المؤسسة.')}</p>
               </div>
-              <button type="button" onClick={() => setShowDocumentUpload(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
+              <button type="button" disabled={documentUploadBusy} onClick={() => setShowDocumentUpload(false)} aria-label={t('Close', 'إغلاق')} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleUploadDocument} className="space-y-4">
-              <label htmlFor="invoice-document-file" className="block rounded-xl border border-dashed border-slate-600 bg-slate-950 p-5 text-center cursor-pointer hover:border-indigo-500">
-                <Upload className="w-7 h-7 mx-auto mb-2 text-indigo-400" />
-                <span className="block text-sm font-semibold text-slate-200">{documentFile?.name || t('Choose an invoice file', 'اختر ملف الفاتورة')}</span>
-                <span className="block text-xs text-slate-500 mt-1">{documentFile ? `${(documentFile.size / (1024 * 1024)).toFixed(2)} MB` : t('Select a PDF, JPG, or PNG file', 'اختر ملف PDF أو JPG أو PNG')}</span>
-              </label>
-              <input
-                id="invoice-document-file"
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                onChange={(event) => {
-                  setDocumentFile(event.target.files?.[0] || null);
-                  setDocumentUploadError('');
-                }}
-                className="sr-only"
-                required
-              />
+            <form onSubmit={handleUploadDocument} onPaste={handlePasteDocument} className="space-y-4">
+              <div className="rounded-xl border border-dashed border-slate-600 bg-slate-950 p-4">
+                <label htmlFor="invoice-document-file" className="mb-2 block text-sm font-semibold text-slate-200">
+                  {t('Choose an invoice file', 'اختر ملف الفاتورة')}
+                </label>
+                <input
+                  id="invoice-document-file"
+                  name="invoice-document-file"
+                  ref={documentFileInput}
+                  autoFocus
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  onChange={(event) => {
+                    pendingDocumentUpload.current = null;
+                    setDocumentFile(event.target.files?.[0] || null);
+                    setDocumentUploadError('');
+                  }}
+                  disabled={documentUploadBusy}
+                  className="block w-full text-sm text-slate-200 file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:font-semibold file:text-slate-100 hover:file:bg-slate-700 focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:opacity-60"
+                  aria-describedby="invoice-upload-tip"
+                />
+                <p id="invoice-upload-tip" className="mt-2 text-xs text-slate-400">
+                  {documentFile
+                    ? `${documentFile.name} · ${(documentFile.size / (1024 * 1024)).toFixed(2)} MB`
+                    : t('On a computer, you can also paste a JPG or PNG here.', 'على الكمبيوتر، يمكنك أيضاً لصق صورة JPG أو PNG هنا.')}
+                </p>
+              </div>
               {documentUploadError && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{documentUploadError}</p>}
               <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200">
-                {t('After uploading, choose Extract data beside the file to read Arabic or English invoice details. Review every suggested value before saving it as a private invoice.', 'بعد الرفع، اختر استخراج البيانات بجوار الملف لقراءة تفاصيل الفاتورة بالعربية أو الإنجليزية. راجع كل قيمة مقترحة قبل حفظها كفاتورة خاصة.')}
+                {invoiceOcrEnabled
+                  ? t('After uploading, choose Enter manually or Extract data. Review the suggestions before saving.', 'بعد الرفع، اختر إدخال يدوي أو استخراج البيانات. راجع الاقتراحات قبل الحفظ.')
+                  : t('After uploading, enter the invoice details. Saving links the original file to the record.', 'بعد الرفع، أدخل بيانات الفاتورة. عند الحفظ يرتبط الملف الأصلي بالسجل.')}
               </div>
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-800 pt-4">
-                <button type="button" onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
+                <button type="button" disabled={documentUploadBusy} onClick={() => setShowDocumentUpload(false)} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800">{t('Cancel', 'إلغاء')}</button>
                 <button type="submit" disabled={documentUploadBusy || !documentFile} className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60">
                   {documentUploadBusy && <Loader2 className="h-4 w-4 animate-spin" />}
                   {documentUploadBusy ? t('Uploading...', 'جارٍ الرفع...') : t('Upload file', 'رفع الملف')}
@@ -1805,7 +1896,6 @@ setOrganizationError('');
                   key={firm.id}
                   onClick={() => {
                     setSelectedFirm(firm);
-                    setDossierActionMsg(null);
                   }}
                   className="bg-white border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
                 >
@@ -1855,9 +1945,9 @@ setOrganizationError('');
                     ) : (
                       <span className="text-xs text-slate-400">{t('No open internships', 'لا توجد فرص تدريب حالياً')}</span>
                     )}
-                    <span className="text-xs font-semibold text-emerald-700 hover:underline">
+                    <button type="button" onClick={(event) => { event.stopPropagation(); setSelectedFirm(firm); }} className="rounded-md px-2 py-2 text-xs font-semibold text-emerald-700 hover:underline">
                       {t('View Public Dossier →', 'عرض الملف العام ←')}
-                    </span>
+                    </button>
                   </div>
                 </div>
               ))
@@ -1866,10 +1956,29 @@ setOrganizationError('');
         </main>
       )}
 
+      {invoiceDeleteTarget && activeApp === 'vault' && invoiceDeleteTarget.organizationId === selectedOrganizationId && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="delete-invoice-title" aria-describedby="delete-invoice-warning"
+            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-white">
+            <h2 id="delete-invoice-title" className="text-lg font-bold">{t('Delete invoice?', 'حذف الفاتورة؟')}</h2>
+            <p id="delete-invoice-warning" className="break-words text-sm text-slate-300">
+              {t('This permanently deletes the private invoice record. This cannot be undone.', 'سيؤدي هذا إلى حذف سجل الفاتورة الخاصة نهائياً ولا يمكن التراجع عنه.')} <strong>{invoiceDeleteTarget.id}</strong>
+            </p>
+            {invoiceDeleteError && <p role="alert" className="text-sm text-red-300">{invoiceDeleteError}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={invoiceDeleting} className="rounded-lg border border-slate-600 px-4 py-2 text-sm"
+                onClick={() => setInvoiceDeleteTarget(null)}>{t('Cancel', 'إلغاء')}</button>
+              <button type="button" disabled={invoiceDeleting} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold disabled:opacity-60"
+                onClick={handleDeleteInvoice}>{invoiceDeleting ? t('Deleting…', 'جارٍ الحذف…') : t('Permanently delete', 'حذف نهائي')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ==================================================================== */}
       {/* MODAL 1: INSPECT SCAN (SPLIT-SCREEN DATABASE VS PAPER SCAN)          */}
       {/* ==================================================================== */}
-      {selectedRecord && (
+      {selectedRecord && !invoiceDeleteTarget && selectedRecord.organizationId === selectedOrganizationId && (!selectedRecord.viewScope || selectedRecord.viewScope === privateViewKey) && activeApp === 'vault' && (
         <div role="dialog" aria-modal="true" aria-label={selectedRecord.id} className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
             
@@ -1888,6 +1997,7 @@ setOrganizationError('');
               </button>
             </div>
 
+            {selectedRecord.justSaved && <p role="status" className="px-6 pt-4 text-sm font-semibold text-emerald-300">{t('Invoice saved', 'تم حفظ الفاتورة')}</p>}
             {/* Split-Screen Content */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
               
@@ -1966,6 +2076,19 @@ setOrganizationError('');
                     </div>
                   </div>}
                 </div>
+
+                {(canEditInvoice || canDeleteInvoice) && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      {canEditInvoice && <button type="button" className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-white"
+                        onClick={() => openInvoiceEdit(selectedRecord)}>{t('Edit invoice', 'تعديل الفاتورة')}</button>}
+                      {canDeleteInvoice && !selectedRecord.documents.length && <button type="button" className="rounded-lg border border-red-700 px-4 py-2 text-sm text-red-300"
+                        onClick={() => { setInvoiceDeleteError(''); setInvoiceDeleteTarget(selectedRecord); }}>{t('Delete invoice', 'حذف الفاتورة')}</button>}
+                    </div>
+                    {canDeleteInvoice && selectedRecord.documents.length > 0 &&
+                      <p className="text-xs text-slate-400">{t('Invoices with source files cannot be deleted.', 'لا يمكن حذف الفواتير المرتبطة بملفات أصلية.')}</p>}
+                  </div>
+                )}
 
                 {/* Sync Redacted Capabilities Action */}
                 <div className="pt-2">
@@ -2051,7 +2174,7 @@ setOrganizationError('');
               <button type="button" onClick={() => setPendingPublish(null)} aria-label="Close publication review" className="p-2 rounded-lg text-slate-400 hover:bg-slate-800"><X className="w-5 h-5" /></button>
             </div>
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">Will be published</div>
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">{t('Included in this local preview', 'البيانات المعروضة في هذه المعاينة المحلية')}</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <div><div className="text-slate-400 text-xs">Company</div><div className="text-white font-semibold">{pendingPublish.firmName}</div></div>
                 <div><div className="text-slate-400 text-xs">Location</div><div className="text-white">{pendingPublish.firmLocation}</div></div>
@@ -2080,13 +2203,15 @@ setOrganizationError('');
       {/* ==================================================================== */}
       {selectedFirm && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+          <div role="dialog" aria-modal="true" aria-labelledby="public-dossier-title" className="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-4 sm:px-6">
               <div>
-                <h3 className="font-bold text-lg text-slate-900">{selectedFirm.firmName}</h3>
+                <h3 id="public-dossier-title" className="text-lg font-bold text-slate-900">{selectedFirm.firmName}</h3>
                 <p className="text-xs text-slate-500">{selectedFirm.location} • {selectedFirm.industry}</p>
               </div>
               <button
+                type="button"
+                aria-label={t('Close public profile', 'إغلاق الملف العام')}
                 onClick={() => setSelectedFirm(null)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200"
               >
@@ -2094,7 +2219,7 @@ setOrganizationError('');
               </button>
             </div>
 
-            <div className="p-6 space-y-5 text-sm">
+            <div className="min-h-0 space-y-5 overflow-y-auto p-4 text-sm sm:p-6">
               <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span>{t('Public profile: Private factory identities, pricing, and buyer contracts are not displayed.', 'ملف عام: لا تظهر هويات المصانع الخاصة أو الأسعار أو عقود المشترين.')}</span>
@@ -2137,32 +2262,7 @@ setOrganizationError('');
                 )}
               </div>
 
-              {/* Interactive Action Buttons */}
-              <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                <button
-                  onClick={() => setDossierActionMsg(t('Sample profile. No quote request was sent.', 'ملف تجريبي. لم يتم إرسال طلب عرض سعر.'))}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors cursor-pointer"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>{t('Request Quote', 'طلب عرض سعر')}</span>
-                </button>
-                {selectedFirm.openInternships.length > 0 && (
-                  <button
-                    onClick={() => setDossierActionMsg(t('Sample profile. No application was sent.', 'ملف تجريبي. لم يتم إرسال طلب.'))}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition-colors cursor-pointer"
-                  >
-                    <GraduationCap className="w-4 h-4" />
-                    <span>{t('Apply for Internship', 'التقديم للتدريب')}</span>
-                  </button>
-                )}
-              </div>
-
-              {dossierActionMsg && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{dossierActionMsg}</span>
-                </div>
-              )}
+              <PublicCompanyContact key={selectedFirm.id} listing={selectedFirm} language={language} />
             </div>
           </div>
         </div>
