@@ -1,0 +1,43 @@
+name: TwinVault synthetic restore
+
+on:
+  push:
+    branches:
+      - 'dot/twinvault-records-and-contact'
+    paths:
+      - '.github/workflows/synthetic-restore.yml'
+      - 'scripts/rehearse-local-supabase-restore.*'
+      - 'supabase/config.toml'
+      - 'supabase/migrations/**'
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository without storing credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install TwinVault dependencies
+        run: |
+          npm ci
+          npm ci --prefix server
+
+      - name: Install pinned disposable-stack CLI
+        run: |
+          CLI_DIR="$RUNNER_TEMP/twinvault-cli"
+          npm install --prefix "$CLI_DIR" --no-audit --no-fund supabase@2.122.1
+          echo "$CLI_DIR/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Restore only synthetic records in two local stacks
+        run: bash scripts/rehearse-local-supabase-restore.sh
