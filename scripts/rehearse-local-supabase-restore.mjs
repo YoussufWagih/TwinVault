@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 
@@ -20,11 +21,12 @@ process.env.NODE_ENV = 'production';
 process.env.VITE_ENABLE_INVOICE_OCR = 'false';
 
 const { default: api } = await import('../server/src/app.js');
-const server = api.listen(0, '127.0.0.1');
 const fixture = await readFile(new URL('../docs/fixtures/synthetic-invoice.png', import.meta.url));
+const server = createServer(api);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const fileName = 'synthetic-restore.png';
 const bucket = 'private-invoices';
+const phase = message => console.log(`[${mode}] ${message}`);
 
 function client(key = anonKey) {
   return createClient(url.origin, key, {
@@ -92,10 +94,12 @@ async function exportExample() {
     }), 'Create synthetic workspace');
     accounts.push({ email, password, userId: user.id, orgId });
   }
+  phase('Created both synthetic accounts and workspaces.');
   const [owner, outsider] = accounts;
   const { signedIn, token } = await signIn(owner);
   const storagePath = `${owner.orgId}/${owner.userId}/${fileName}`;
   await putOriginal(signedIn, storagePath, fixture);
+  phase('Uploaded the synthetic PNG.');
   const { document } = await apiData('/documents', token, {
     organizationId: owner.orgId, storagePath, originalFilename: fileName, contentType: 'image/png', sizeBytes: fixture.length,
   });
@@ -103,9 +107,11 @@ async function exportExample() {
     organizationId: owner.orgId, sourceDocumentId: document.id, currencyCode: 'EGP',
     invoiceNumber: 'SYNTHETIC-RESTORE-01', netSpend: 400,
   });
+  phase('Linked the original to a synthetic invoice.');
   // Export over Storage's signed URL, not by reading the local fixture again.
   const bytes = await original(token, document.id);
   assert.equal(digest(bytes), digest(fixture));
+  phase('Downloaded the original and matched its bytes.');
   await writeFile(join(scratch, 'original.bin'), bytes);
   await writeFile(join(scratch, 'fixture.json'), JSON.stringify({
     owner, outsider, storagePath, documentId: document.id, invoiceId: invoice.id, digest: digest(bytes),
@@ -119,9 +125,11 @@ async function verifyExample() {
   assert.equal(data.digest, digest(fixture));
   const owner = await signIn(data.owner);
   const outsider = await signIn(data.outsider);
+  phase('Both restored accounts signed in with their original identities.');
   // The second stack never has the source Storage volume. Restore the byte
   // export using the original synthetic owner's new, authenticated session.
   await putOriginal(owner.signedIn, data.storagePath, bytes);
+  phase('Recreated the private original under its original key.');
   for (const [session, record] of [[owner, data.owner], [outsider, data.outsider]]) {
     const { user } = await apiData('/me', session.token);
     assert.equal(user.id, record.userId);
@@ -147,9 +155,14 @@ async function verifyExample() {
 }
 
 try {
-  await once(server, 'listening');
+  const ready = once(server, 'listening', { signal: AbortSignal.timeout(5_000) });
+  server.listen(0, '127.0.0.1');
+  await ready;
+  phase('TwinVault API listening on loopback.');
   if (mode === 'export') await exportExample();
   else await verifyExample();
 } finally {
   server.close();
+  server.closeAllConnections();
 }
+

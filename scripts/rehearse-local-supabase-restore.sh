@@ -67,7 +67,7 @@ start_stack() {
 phase "Start disposable source"
 start_stack "$source_id"
 phase "Export synthetic database and original file"
-node scripts/rehearse-local-supabase-restore.mjs export "$scratch"
+timeout --kill-after=5s 90s node scripts/rehearse-local-supabase-restore.mjs export "$scratch"
 docker exec "$db" pg_dump -U postgres -d postgres --data-only --no-owner --no-privileges \
   --table=auth.users --table=auth.identities > "$scratch/auth.sql"
 docker exec "$db" pg_dump -U postgres -d postgres --data-only --no-owner --no-privileges \
@@ -84,4 +84,5 @@ phase "Import synthetic database"
   docker exec -i "$db" psql -XU postgres -d postgres --set ON_ERROR_STOP=1 --single-transaction \
     --command 'SET session_replication_role = replica' --file - >/dev/null
 phase "Restore original file and verify fresh sign-ins and isolation"
-node scripts/rehearse-local-supabase-restore.mjs verify "$scratch"
+timeout --kill-after=5s 90s node scripts/rehearse-local-supabase-restore.mjs verify "$scratch"
+
