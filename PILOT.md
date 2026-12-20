@@ -155,6 +155,28 @@ invoice nor obtain a signed link through TwinVault or Storage. Results apply
 only to synthetic data: the actual production database and separate Storage
 backup, and signed-in hosted release verification, are still release gates.
 
+### Production backup and restore scope
+
+Production uses the nine-migration baseline through `202612080008`. Its
+Supabase Free dashboard did not offer scheduled backups when checked on Dec 20.
+Before rollout, create a logical backup on a trusted runner using the
+[documented roles, schema and data procedure](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
+Retain the baseline migration ledger separately and capture or verify the
+managed-schema customizations, including the private bucket configuration and
+the four TwinVault `storage.objects` policies. Replay or restore those policies
+on a clean target before testing a normal signed-in download; do not overwrite
+Supabase-managed schemas wholesale.
+
+Export private invoice originals separately. A read-only Dec 20 reconciliation
+counted one listed original and one object, with no missing or untracked keys.
+Recheck the count during the backup window. If unchanged, a trusted operator
+can download the single object without setting up a new S3 integration.
+Record its exact key, content type, size and digest in a private manifest;
+restore through Storage, not by inserting rows into `storage.objects`.
+Keep the database dump and object bytes at an owner-approved encrypted
+destination. Do not place them in GitHub, staging, or chat. Counts and the
+disposable rehearsal do not substitute for a recoverable production copy.
+
 ## Signed-in staging checks on Dec 11
 
 - Created a synthetic workspace through the protected preview with a disposable staging owner. Saved invoice TV-QA-1211 at EGP 450, corrected it to EGP 475, and verified the corrected buyer and total after a reload. Confirmed deletion, then verified it was still absent after another reload.
