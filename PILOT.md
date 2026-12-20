@@ -144,6 +144,17 @@ Confirm those with a signed-in synthetic restore drill before rollout.
    and fixture checksum. Mark this a synthetic drill, not evidence that the
    actual production backup has been restored.
 
+### Disposable-stack result: Dec 20
+
+[GitHub Actions rehearsal](https://github.com/YoussufWagih/TwinVault/actions/runs/50599682557/job/156131535402)
+passed on `2f7d5ba` using two fresh local Supabase stacks and ordinary signed-in
+API clients, not browser sessions. The second stack restored both Auth IDs and
+workspace memberships, reopened the EGP invoice, and returned a byte-identical
+private original to its owner. The unrelated company could neither open that
+invoice nor obtain a signed link through TwinVault or Storage. Results apply
+only to synthetic data: the actual production database and separate Storage
+backup, and signed-in hosted release verification, are still release gates.
+
 ## Signed-in staging checks on Dec 11
 
 - Created a synthetic workspace through the protected preview with a disposable staging owner. Saved invoice TV-QA-1211 at EGP 450, corrected it to EGP 475, and verified the corrected buyer and total after a reload. Confirmed deletion, then verified it was still absent after another reload.
