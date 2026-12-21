@@ -312,6 +312,10 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
     if (error) setAuthError(error.message);
     else {
       setSession(null);
+      setAuthMode('signin');
+      setAuthPassword('');
+      setAuthError('');
+      setAuthNotice('');
       setShowInvoiceForm(false);
       setInvoiceEditTarget(null);
       setInvoiceDeleteTarget(null);
