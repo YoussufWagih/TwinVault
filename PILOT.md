@@ -327,3 +327,11 @@ session, verify receipt, confirmation, return to the correct TwinVault
 environment, and a subsequent sign-in. Verify account recovery separately.
 Do not substitute the Vercel share token for a TwinVault sign-in or add it
 to email redirect URLs.
+
+The [Dec 21 disposable-stack email check](https://github.com/YoussufWagih/TwinVault/actions/runs/50762293203/job/156644406496)
+verified a real signup confirmation and recovery email using local Supabase
+and Mailpit. It redeemed the links with the Auth SDK: confirmation enabled
+fresh sign-in, and reset rejected the old password and kept the original
+account ID. The hosted mail provider, browser callback, and iPhone Safari
+are separate checks. The staging share URL reaching sign-in does not imply a
+bare callback opened from Mail will pass Vercel deployment protection.
