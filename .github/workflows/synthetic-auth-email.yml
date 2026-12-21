@@ -1,0 +1,33 @@
+name: TwinVault synthetic account email
+
+on:
+  push:
+    branches:
+      - 'dot/twinvault-records-and-contact'
+    paths:
+      - '.github/workflows/synthetic-auth-email.yml'
+      - 'scripts/test-local-auth-email.*'
+      - 'supabase/config.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  email:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies and pinned disposable-stack CLI
+        run: |
+          npm ci
+          npm install --prefix "$RUNNER_TEMP/twinvault-cli" --no-audit --no-fund supabase@2.122.1
+          echo "$RUNNER_TEMP/twinvault-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Test confirmation and recovery entirely on loopback
+        run: bash scripts/test-local-auth-email.sh
