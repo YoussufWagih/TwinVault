@@ -1741,7 +1741,7 @@ setOrganizationError('');
 
       {showDocumentUpload && activeApp === 'vault' && (
         <div className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="upload-document-title" className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-labelledby="upload-document-title" className="w-full max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-6">
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
                 <h2 id="upload-document-title" className="text-xl font-bold text-white">{t('Upload a private invoice file', 'رفع ملف فاتورة خاص')}</h2>
@@ -1770,7 +1770,7 @@ setOrganizationError('');
                   className="block w-full text-sm text-slate-200 file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:font-semibold file:text-slate-100 hover:file:bg-slate-700 focus-visible:outline-2 focus-visible:outline-indigo-400 disabled:opacity-60"
                   aria-describedby="invoice-upload-tip"
                 />
-                <p id="invoice-upload-tip" className="mt-2 text-xs text-slate-400">
+                <p id="invoice-upload-tip" className="mt-2 break-all text-xs text-slate-400">
                   {documentFile
                     ? `${documentFile.name} · ${(documentFile.size / (1024 * 1024)).toFixed(2)} MB`
                     : t('On a computer, you can also paste a JPG or PNG here.', 'على الكمبيوتر، يمكنك أيضاً لصق صورة JPG أو PNG هنا.')}
