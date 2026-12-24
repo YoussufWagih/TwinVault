@@ -99,6 +99,37 @@ Before an approved production rollout:
      database links and data isolation, not a compatible old UI or recovered
      Storage bytes.
 
+## Read-only recovery for upgraded data
+
+Keep a tested revision of the upgraded app available before accepting new writes.
+Build that revision against the intended environment with the server setting
+`TWINVAULT_READ_ONLY=true`. Keep OCR off. Leave the five additive migrations in
+place. Never promote a preview that contains staging credentials.
+
+1. Run `scripts/rehearse-local-supabase-restore.sh` on a disposable Docker runner.
+   It writes synthetic data in normal mode, restores into a second local stack
+   and starts the API in read-only mode. It checks team access, two suppliers
+   sharing invoice number 000001, distinct files, EGP and USD, stock correction
+   and the reversal ledger. It also checks a different company's access is denied.
+2. Verify the candidate with `TWINVAULT_SMOKE_MODE=read-only` and the exact
+   `TWINVAULT_SMOKE_ORIGIN` using `node scripts/smoke-hosted.mjs`. Without a
+   test session this checks only the shell, health, mode and signed-out privacy.
+   Sign in on an isolated preview and compare both invoice originals and stock
+   history after refresh. Switch companies and sign out to check data separation.
+3. The read-only screen removes upload, team and editing controls. This API
+   rejects authenticated changes with HTTP 503 and `WORKSPACE_READ_ONLY`.
+   Auth and existing signed downloads still work. This is an application
+   fallback only. Old tabs, other deployments and direct Storage or database
+   clients can still have independent access. For a consistent backup or a
+   database-wide write freeze, stop all writers separately and reconcile files.
+4. To resume, release the reviewed compatible revision with the flag unset or
+   false and repeat smoke checks in normal mode. Keep a separate, tested copy
+   of the actual production database and original files before any upgrade.
+
+For sign-up and password recovery, allow the exact app origin plus a trailing
+slash in Auth redirects. Both flows request that root without any preview query.
+Confirm hosted email delivery and callback access from a fresh session.
+
 ## Verify a private-original export offline
 
 The database backup and a separate Storage export are both required. Retain

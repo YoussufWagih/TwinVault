@@ -44,3 +44,23 @@ test('hosted smoke refuses unsafe targets and a workspace selection without auth
   await assert.rejects(smokeHosted({ origin: origin + '/dashboard', request }), /origin/);
   await assert.rejects(smokeHosted({ origin, organizationId, request }), /test user session/);
 });
+
+test('smoke check refuses a normal deployment during recovery and detects mismatched modes', async () => {
+  const run = (health, memberships, expectedMode) => smokeHosted({
+    origin, accessToken, expectedMode,
+    request: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      if (url.pathname === '/') return new Response('', { headers: { 'content-type': 'text/html' } });
+      if (url.pathname === '/health') return Response.json({ service: 'twinvault-api', configured: true, readOnly: health });
+      if (!options.headers) return Response.json({ error: 'Authentication required.' }, {
+        status: 401, headers: { 'cache-control': 'no-store' },
+      });
+      return Response.json({ organizations: [], readOnly: memberships });
+    },
+  });
+  await assert.rejects(run(false, false, 'read-only'), /write mode/);
+  await assert.rejects(run(true, true, 'normal'), /write mode/);
+  await assert.rejects(run(true, false, 'read-only'), /Workspace mode/);
+  await assert.rejects(run(true, true, 'typo'), /normal or read-only/);
+  assert.equal((await run(true, true, 'read-only')).length, 4);
+});

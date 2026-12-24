@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkPrivateOriginals } from '../../scripts/check-private-originals.mjs';
@@ -28,7 +28,15 @@ test('verify a separate original-file export and detect restore mismatches', asy
   assert.equal((await checkPrivateOriginals(join(root, 'restored'), metadata)).counts.wrongSize, 1);
   await rm(restored);
   await writeFile(join(root, 'restored', 'untracked'), fixture);
-  await symlink(original, restored);
+  try {
+    await symlink(original, restored);
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+    // Windows may restrict file symlinks. A junction to the original directory
+    // must also be rejected, even though following it would find the exact file.
+    await rmdir(dirname(restored));
+    await symlink(dirname(original), dirname(restored), 'junction');
+  }
   const incomplete = await checkPrivateOriginals(join(root, 'restored'), metadata);
   assert.deepEqual(incomplete.counts, { documents: 1, files: 1, missing: 1, extra: 1, unsafe: 1, wrongSize: 0, wrongDigest: 0 });
   assert.equal(incomplete.ok, false);

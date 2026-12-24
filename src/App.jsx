@@ -3,6 +3,7 @@ import { createDocumentUpload, finishDocumentUpload } from './lib/documentUpload
 import { matchesBilingualQuery, matchesLoadedInvoiceQuery } from './lib/search.js';
 import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
+import ReadOnlyWorkspace from './components/ReadOnlyWorkspace';
 import PublicCompanyContact from './components/PublicCompanyContact';
 import { lineAmount, lineTotal, spendByCurrency, localDate, summarizeInvoiceMaterials, INVOICE_MATERIAL_LIMIT } from '../shared/invoice.js';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
@@ -165,6 +166,10 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
   const [organizationError, setOrganizationError] = useState('');
   const [organizationLoadError, setOrganizationLoadError] = useState('');
   const [organizationReloadKey, setOrganizationReloadKey] = useState(0);
+  const [readOnly, setReadOnly] = useState(null);
+  // A restored session can arrive one render before the membership request.
+  // Do not offer to create a company until that request confirms the mode.
+  const workspacePending = organizationLoading || (readOnly === null && !organizationLoadError);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabaseAuth) {
@@ -208,6 +213,7 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
 
   const loadOrganizations = async () => {
     if (!session?.access_token) {
+      setReadOnly(null);
       setOrganizations([]);
       setSelectedOrganizationId('');
       setOrganizationLoading(false);
@@ -227,6 +233,7 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
       if (cancelled) return;
 
       const memberships = result.organizations || [];
+      setReadOnly(result.readOnly === true);
       setOrganizations(memberships);
 
       setSelectedOrganizationId((current) => {
@@ -278,6 +285,7 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
         const { data, error } = await supabaseAuth.auth.signUp({
           email: authEmail.trim(),
           password: authPassword,
+          options: { emailRedirectTo: window.location.origin + '/' },
         });
         if (error) throw error;
         if (data.session) {
@@ -498,7 +506,7 @@ setOrganizationError('');
     let cancelled = false;
 
     const loadDocuments = async () => {
-      if (!session?.access_token || !selectedOrganizationId) {
+      if (!session?.access_token || !selectedOrganizationId || readOnly) {
         setDocuments([]);
         setDocumentLoading(false);
         setDocumentLoadError('');
@@ -522,7 +530,7 @@ setOrganizationError('');
 
     loadDocuments();
     return () => { cancelled = true; };
-  }, [session?.access_token, selectedOrganizationId, documentReloadKey]);
+  }, [session?.access_token, selectedOrganizationId, documentReloadKey, readOnly]);
 
   const handlePasteDocument = (event) => {
     if (documentUploadInFlight.current) return;
@@ -1012,6 +1020,17 @@ setOrganizationError('');
     );
   }
 
+  if (readOnly && session) {
+    return <ReadOnlyWorkspace key={privateViewKey} {...{
+      t, language, setLanguage, organizations, selectWorkspace, money,
+      signOut: handleSignOut, error: authError || organizationLoadError,
+      organizationId: selectedOrganizationId, accessToken: session.access_token,
+      records: privateRecords, loading: invoiceLoading, invoiceError: invoiceLoadError,
+      more: moreInvoices, loadMore: () => setInvoiceOffset(n => n + 50),
+      reload: () => selectWorkspace(selectedOrganizationId),
+    }} />;
+  }
+
   return (
     <div lang={language} dir={isArabic ? 'rtl' : 'ltr'} className={`min-h-screen transition-colors duration-300 ${activeApp === 'vault' ? (isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900') : 'bg-slate-50 text-slate-900'} ${isDarkMode && activeApp === 'public' ? 'tv-dark-mode' : ''} ${!isDarkMode && activeApp === 'vault' ? 'tv-vault-light' : ''}`}>
       
@@ -1093,12 +1112,12 @@ setOrganizationError('');
       {activeApp === 'vault' && (
   <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
-    {!organizationLoading && !organizationLoadError && session?.access_token && (
+    {!workspacePending && !organizationLoadError && session?.access_token && (
       <WorkspaceTeam workspaceId={selectedOrganizationId} accessToken={session.access_token}
         memberships={organizations} t={t} onSelect={selectWorkspace}
         locked={Boolean(ocrBusyDocumentId || invoiceSaving || invoiceDeleting || documentUploadBusy || organizationBusy)} />
     )}
-    {organizationLoading ? (
+    {workspacePending ? (
       <section className="min-h-[50vh] flex flex-col items-center justify-center text-center">
         <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mb-4" />
         <h2 className="text-xl font-semibold text-white">
