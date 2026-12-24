@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 
-export async function smokeHosted({ origin, accessToken, organizationId, request = fetch }) {
+export async function smokeHosted({ origin, accessToken, organizationId, expectedMode = 'normal', request = fetch }) {
+  assert.ok(['normal', 'read-only'].includes(expectedMode), 'Expected normal or read-only mode.');
   const target = new URL(origin);
   assert.equal(target.protocol, 'https:', 'Use the HTTPS app origin.');
   assert.equal(target.origin, origin.replace(/\/$/, ''), 'Pass an origin, not a link with a path or credentials.');
@@ -29,6 +30,7 @@ export async function smokeHosted({ origin, accessToken, organizationId, request
   const { data: health } = await json('/health', 200);
   assert.equal(health.service, 'twinvault-api');
   assert.equal(health.configured, true, 'Vercel API is missing Supabase configuration.');
+  assert.equal(health.readOnly ?? false, expectedMode === 'read-only', 'Unexpected deployment write mode.');
   completed.push('same-origin API configuration');
   const { response: unauthenticated, data: denied } = await json('/api/v1/organizations', 401);
   assert.equal(denied.error, 'Authentication required.');
@@ -39,6 +41,7 @@ export async function smokeHosted({ origin, accessToken, organizationId, request
     const headers = { Authorization: `Bearer ${accessToken}` };
     const { data: memberships } = await json('/api/v1/organizations', 200, headers);
     assert.ok(Array.isArray(memberships.organizations), 'Expected memberships from the signed-in workspace API.');
+    assert.equal(memberships.readOnly ?? false, expectedMode === 'read-only', 'Workspace mode differs from deployment.');
     completed.push('signed-in memberships');
     if (organizationId) {
       assert.ok(memberships.organizations.some(member => member.organizations?.id === organizationId),
@@ -64,6 +67,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const checks = await smokeHosted({
       origin: process.env.TWINVAULT_SMOKE_ORIGIN,
+      expectedMode: process.env.TWINVAULT_SMOKE_MODE,
       accessToken: process.env.TWINVAULT_SMOKE_TOKEN,
       organizationId: process.env.TWINVAULT_SMOKE_ORG,
     });

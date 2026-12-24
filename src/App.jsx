@@ -3,6 +3,7 @@ import { createDocumentUpload, finishDocumentUpload } from './lib/documentUpload
 import { matchesBilingualQuery, matchesLoadedInvoiceQuery } from './lib/search.js';
 import { editInvoiceDraft } from './lib/invoiceEdit.js';
 import WorkspaceTeam from './components/WorkspaceTeam';
+import ReadOnlyWorkspace from './components/ReadOnlyWorkspace';
 import PublicCompanyContact from './components/PublicCompanyContact';
 import { lineAmount, lineTotal, spendByCurrency, localDate, summarizeInvoiceMaterials, INVOICE_MATERIAL_LIMIT } from '../shared/invoice.js';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
@@ -165,6 +166,7 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
   const [organizationError, setOrganizationError] = useState('');
   const [organizationLoadError, setOrganizationLoadError] = useState('');
   const [organizationReloadKey, setOrganizationReloadKey] = useState(0);
+  const [readOnly, setReadOnly] = useState(false);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabaseAuth) {
@@ -227,6 +229,7 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
       if (cancelled) return;
 
       const memberships = result.organizations || [];
+      setReadOnly(result.readOnly === true);
       setOrganizations(memberships);
 
       setSelectedOrganizationId((current) => {
@@ -278,6 +281,7 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
         const { data, error } = await supabaseAuth.auth.signUp({
           email: authEmail.trim(),
           password: authPassword,
+          options: { emailRedirectTo: window.location.origin + '/' },
         });
         if (error) throw error;
         if (data.session) {
@@ -498,7 +502,7 @@ setOrganizationError('');
     let cancelled = false;
 
     const loadDocuments = async () => {
-      if (!session?.access_token || !selectedOrganizationId) {
+      if (!session?.access_token || !selectedOrganizationId || readOnly) {
         setDocuments([]);
         setDocumentLoading(false);
         setDocumentLoadError('');
@@ -522,7 +526,7 @@ setOrganizationError('');
 
     loadDocuments();
     return () => { cancelled = true; };
-  }, [session?.access_token, selectedOrganizationId, documentReloadKey]);
+  }, [session?.access_token, selectedOrganizationId, documentReloadKey, readOnly]);
 
   const handlePasteDocument = (event) => {
     if (documentUploadInFlight.current) return;
@@ -1010,6 +1014,17 @@ setOrganizationError('');
         </div>
       </div>
     );
+  }
+
+  if (readOnly && session) {
+    return <ReadOnlyWorkspace key={privateViewKey} {...{
+      t, language, setLanguage, organizations, selectWorkspace, money,
+      signOut: handleSignOut, error: authError || organizationLoadError,
+      organizationId: selectedOrganizationId, accessToken: session.access_token,
+      records: privateRecords, loading: invoiceLoading, invoiceError: invoiceLoadError,
+      more: moreInvoices, loadMore: () => setInvoiceOffset(n => n + 50),
+      reload: () => selectWorkspace(selectedOrganizationId),
+    }} />;
   }
 
   return (

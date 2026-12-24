@@ -18,13 +18,16 @@ assert.ok(anonKey, 'Local public API key is required');
 process.env.SUPABASE_URL = url.origin;
 process.env.SUPABASE_ANON_KEY = anonKey;
 process.env.NODE_ENV = 'production';
+process.env.TWINVAULT_READ_ONLY = String(mode === 'verify');
 process.env.VITE_ENABLE_INVOICE_OCR = 'false';
 
 const { default: api } = await import('../server/src/app.js');
-const fixture = await readFile(new URL('../docs/fixtures/synthetic-invoice.png', import.meta.url));
+const samples = [
+  { file: 'synthetic-ar-egp-invoice.png', supplier: 'Synthetic Cairo Mill', currency: 'EGP', total: 400 },
+  { file: 'synthetic-usd-no-date.png', supplier: 'Synthetic Delta Mill', currency: 'USD', total: 755 },
+];
 const server = createServer(api);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const fileName = 'synthetic-restore.png';
 const bucket = 'private-invoices';
 const phase = message => console.log(`[${mode}] ${message}`);
 
@@ -83,7 +86,7 @@ async function exportExample() {
   assert.ok(key, 'Local service key is required for synthetic user creation');
   const admin = client(key);
   const accounts = [];
-  for (const name of ['owner', 'unrelated']) {
+  for (const name of ['owner', 'unrelated', 'staff']) {
     const email = `${name}@example.test`;
     const password = randomUUID();
     const { user } = checked(await admin.auth.admin.createUser({ email, password, email_confirm: true }),
@@ -94,64 +97,118 @@ async function exportExample() {
     }), 'Create synthetic workspace');
     accounts.push({ email, password, userId: user.id, orgId });
   }
-  phase('Created both synthetic accounts and workspaces.');
-  const [owner, outsider] = accounts;
+  const [owner, outsider, staff] = accounts;
   const { signedIn, token } = await signIn(owner);
-  const storagePath = `${owner.orgId}/${owner.userId}/${fileName}`;
-  await putOriginal(signedIn, storagePath, fixture);
-  phase('Uploaded the synthetic PNG.');
-  const { document } = await apiData('/documents', token, {
-    organizationId: owner.orgId, storagePath, originalFilename: fileName, contentType: 'image/png', sizeBytes: fixture.length,
+  const organizationId = owner.orgId;
+  const documents = [];
+  for (const sample of samples) {
+    const contents = await readFile(new URL('../docs/fixtures/' + sample.file, import.meta.url));
+    const storagePath = [organizationId, owner.userId, sample.file].join('/');
+    await putOriginal(signedIn, storagePath, contents);
+    const { document } = await apiData('/documents', token, {
+      organizationId, storagePath, originalFilename: sample.file, contentType: 'image/png', sizeBytes: contents.length,
+    });
+    const { invoice } = await apiData('/invoices', token, {
+      organizationId, sourceDocumentId: document.id, currencyCode: sample.currency,
+      invoiceNumber: '000001', supplierName: sample.supplier, netSpend: sample.total,
+    });
+    const bytes = await original(token, document.id);
+    assert.equal(digest(bytes), digest(contents));
+    await writeFile(join(scratch, sample.file), bytes);
+    documents.push({ storagePath, documentId: document.id, invoiceId: invoice.id, digest: digest(bytes) });
+  }
+  assert.notEqual(documents[0].digest, documents[1].digest);
+  phase('Two suppliers share a printed invoice number. Both originals matched their independent downloads.');
+
+  const { item } = await apiData('/inventory/items', token, {
+    organizationId, name: 'Synthetic paper', itemType: 'traded_good', baseUnit: 'roll',
   });
-  const { invoice } = await apiData('/invoices', token, {
-    organizationId: owner.orgId, sourceDocumentId: document.id, currencyCode: 'EGP',
-    invoiceNumber: 'SYNTHETIC-RESTORE-01', netSpend: 400,
-  });
-  phase('Linked the original to a synthetic invoice.');
-  // Export over Storage's signed URL, not by reading the local fixture again.
-  const bytes = await original(token, document.id);
-  assert.equal(digest(bytes), digest(fixture));
-  phase('Downloaded the original and matched its bytes.');
-  await writeFile(join(scratch, 'original.bin'), bytes);
+  const { location } = await apiData('/inventory/locations', token, { organizationId, name: 'Synthetic depot' });
+  const opening = { organizationId, itemId: item.id, locationId: location.id, quantity: 12 };
+  const { transactionId } = await apiData('/inventory/opening-stock', token, opening);
+  await apiData('/inventory/transactions/' + transactionId + '/reverse', token, { organizationId }, 200);
+  await apiData('/inventory/opening-stock', token, { ...opening, quantity: 10 });
+  phase('Recorded, reversed and corrected opening stock.');
+
+  const employee = await signIn(staff);
+  const team = '/organizations/' + organizationId + '/team';
+  const manage = body => apiData(team, token, body, 200);
+  await manage({ action: 'invite', email: staff.email, role: 'employee' });
+  const { invitations } = await apiData('/organizations/invitations', employee.token);
+  assert.equal(invitations.length, 1);
+  assert.equal((await apiData('/organizations/invitations/' + invitations[0].id + '/accept', employee.token, {}, 200)).organizationId, organizationId);
+  const member = (await apiData(team, token)).members.find(r => r.email === staff.email);
+  assert.equal(member.role, 'employee');
+  const lookup = '/invoices?organizationId=' + organizationId;
+  const staffRows = async () => (await apiData(lookup, employee.token)).invoices;
+  assert.equal((await staffRows()).length, 2);
+  assert.equal((await apiRequest(team, employee.token)).status, 403);
+  await manage({ action: 'role', id: member.id, role: 'manager' });
+  assert.equal((await apiData(team, token)).members.find(r => r.id === member.id).role, 'manager');
+  await manage({ action: 'suspend', id: member.id });
+  assert.equal((await staffRows()).length, 0);
+  assert.equal((await apiRequest('/documents/' + documents[0].documentId + '/download', employee.token)).ok, false);
+  await manage({ action: 'restore', id: member.id });
+  assert.equal((await staffRows()).length, 2);
+  phase('Invited and promoted a second workspace member. Suspension removed access and restoration returned it.');
   await writeFile(join(scratch, 'fixture.json'), JSON.stringify({
-    owner, outsider, storagePath, documentId: document.id, invoiceId: invoice.id, digest: digest(bytes),
+    owner, outsider, staff, documents, transactionId, itemId: item.id, locationId: location.id,
   }));
 }
 
 async function verifyExample() {
   const data = JSON.parse(await readFile(join(scratch, 'fixture.json'), 'utf8'));
-  const bytes = await readFile(join(scratch, 'original.bin'));
-  assert.equal(digest(bytes), data.digest);
-  assert.equal(data.digest, digest(fixture));
   const owner = await signIn(data.owner);
   const outsider = await signIn(data.outsider);
-  phase('Both restored accounts signed in with their original identities.');
-  // The second stack never has the source Storage volume. Restore the byte
-  // export using the original synthetic owner's new, authenticated session.
-  await putOriginal(owner.signedIn, data.storagePath, bytes);
-  phase('Recreated the private original under its original key.');
+  const employee = await signIn(data.staff);
+  const organizationId = data.owner.orgId;
   for (const [session, record] of [[owner, data.owner], [outsider, data.outsider]]) {
     const { user } = await apiData('/me', session.token);
     assert.equal(user.id, record.userId);
-    const { organizations } = await apiData('/organizations', session.token);
+    const { organizations, readOnly } = await apiData('/organizations', session.token);
+    assert.equal(readOnly, true);
     assert.deepEqual(organizations.map(row => [row.organizations.id, row.role]), [[record.orgId, 'owner']]);
   }
-  const lookup = `/invoices/${data.invoiceId}?organizationId=${data.owner.orgId}`;
-  const { invoice } = await apiData(lookup, owner.token);
-  assert.equal(invoice.currency_code, 'EGP');
-  assert.equal(Number(invoice.net_spend), 400);
-  assert.equal(invoice.documents[0].id, data.documentId);
-  assert.equal(digest(await original(owner.token, data.documentId)), data.digest);
-
-  const otherLookup = await apiRequest(lookup, outsider.token);
-  assert.equal(otherLookup.status, 404);
-  const otherDownload = await apiRequest(`/documents/${data.documentId}/download`, outsider.token);
-  assert.equal(otherDownload.ok, false);
-  assert.equal(Object.hasOwn(await otherDownload.json(), 'signedUrl'), false);
-  const result = await outsider.signedIn.storage.from(bucket).createSignedUrl(data.storagePath, 60);
-  assert.ok(result.error);
-  assert.equal(result.data, null);
-  console.log('Fresh synthetic sign-ins restored both workspaces; private original matched and other tenant was denied.');
+  const memberOrgs = (await apiData('/organizations', employee.token)).organizations;
+  assert.equal(memberOrgs.length, 2);
+  assert.equal(memberOrgs.find(row => row.organizations.id === organizationId).role, 'manager');
+  assert.equal((await apiData('/invoices', owner.token, { organizationId }, 503)).code, 'WORKSPACE_READ_ONLY');
+  phase('Fresh sign-ins restored three identities and memberships. Recovery API refused changes.');
+  const list = '/invoices?organizationId=' + organizationId;
+  assert.equal((await apiData(list, owner.token)).invoices.length, 2);
+  assert.equal((await apiData(list, employee.token)).invoices.length, 2);
+  assert.equal((await apiData(list, outsider.token)).invoices.length, 0);
+  for (const [i, sample] of samples.entries()) {
+    const doc = data.documents[i];
+    const bytes = await readFile(join(scratch, sample.file));
+    assert.equal(digest(bytes), doc.digest);
+    assert.equal(doc.digest, digest(await readFile(new URL('../docs/fixtures/' + sample.file, import.meta.url))));
+    await putOriginal(owner.signedIn, doc.storagePath, bytes);
+    const lookup = '/invoices/' + doc.invoiceId + '?organizationId=' + organizationId;
+    const { invoice } = await apiData(lookup, owner.token);
+    assert.equal(invoice.invoice_number, '000001');
+    assert.equal(invoice.supplier_name, sample.supplier);
+    assert.equal(invoice.currency_code, sample.currency);
+    assert.equal(Number(invoice.net_spend), sample.total);
+    assert.deepEqual(invoice.documents.map(row => row.id), [doc.documentId]);
+    assert.equal(digest(await original(owner.token, doc.documentId)), doc.digest);
+    assert.equal(digest(await original(employee.token, doc.documentId)), doc.digest);
+    assert.equal((await apiRequest(lookup, outsider.token)).status, 404);
+    const otherDownload = await apiRequest('/documents/' + doc.documentId + '/download', outsider.token);
+    assert.equal(otherDownload.ok, false);
+    assert.equal(Object.hasOwn(await otherDownload.json(), 'signedUrl'), false);
+    const result = await outsider.signedIn.storage.from(bucket).createSignedUrl(doc.storagePath, 60);
+    assert.ok(result.error);
+    assert.equal(result.data, null);
+  }
+  const query = '?organizationId=' + organizationId;
+  const { balances } = await apiData('/inventory/stock' + query, owner.token);
+  assert.deepEqual(balances, [{ itemId: data.itemId, locationId: data.locationId, quantity: 10 }]);
+  const { movements } = await apiData('/inventory/movements' + query, owner.token);
+  assert.equal(movements.length, 3);
+  assert.ok(movements.some(m => m.transaction_id === data.transactionId &&
+    m.movement_reason === 'transaction_reversal' && Number(m.quantity_delta) === -12));
+  phase('Verified both currencies, signed downloads, tenant isolation, corrected balance and reversal history.');
 }
 
 try {

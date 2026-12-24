@@ -12,6 +12,12 @@ import invoiceOcrRouter from './routes/invoice-ocr.js';
 import inventoryRouter from './routes/inventory.js';
 
 const app = express();
+// A single server flag drives both this gate and the authenticated workspace.
+// Keep the default deployment writable. Reject typos rather than silently
+// enabling writes when an operator intends to deploy the recovery build.
+const mode = (process.env.TWINVAULT_READ_ONLY ?? '').trim().toLowerCase();
+if (!['', 'false', 'true'].includes(mode)) throw new Error('TWINVAULT_READ_ONLY must be true or false.');
+app.locals.readOnly = mode === 'true';
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173')
   .split(',')
   .map((origin) => origin.trim())
@@ -33,13 +39,23 @@ app.use(express.json({ limit: '1mb' }));
 app.use('/api', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false }));
 
 app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'twinvault-api', configured: hasSupabaseConfig() });
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: 'ok', service: 'twinvault-api', configured: hasSupabaseConfig(),
+    ...(app.locals.readOnly && { readOnly: true }) });
 });
 
 app.use('/api/v1', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
-}, requireAuth);
+}, requireAuth, (req, res, next) => {
+  if (app.locals.readOnly && !['GET', 'HEAD'].includes(req.method)) {
+    return res.status(503).json({
+      code: 'WORKSPACE_READ_ONLY',
+      error: 'Changes are paused. Reload TwinVault to view your records in read-only mode.',
+    });
+  }
+  return next();
+});
 app.get('/api/v1/me', (req, res) => {
   res.json({ user: { id: req.user.id, email: req.user.email } });
 });

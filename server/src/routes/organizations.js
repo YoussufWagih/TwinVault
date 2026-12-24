@@ -15,7 +15,7 @@ router.get('/', async (req, res, next) => {
       .eq('status', 'active');
 
     if (error) throw error;
-    return res.json({ organizations: data ?? [] });
+    return res.json({ organizations: data ?? [], ...(req.app.locals.readOnly && { readOnly: true }) });
   } catch (error) {
     return next(error);
   }

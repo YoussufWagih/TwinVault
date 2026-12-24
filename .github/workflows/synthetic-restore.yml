@@ -1,6 +1,14 @@
 name: TwinVault synthetic restore
 
 on:
+  pull_request:
+    branches:
+      - 'dot/**'
+    paths:
+      - '.github/workflows/synthetic-restore.yml'
+      - 'scripts/rehearse-local-supabase-restore.*'
+      - 'supabase/config.toml'
+      - 'supabase/migrations/**'
   push:
     branches:
       - 'dot/twinvault-records-and-contact'
