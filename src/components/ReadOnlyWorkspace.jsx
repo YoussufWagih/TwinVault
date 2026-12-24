@@ -5,6 +5,19 @@ import { matchesLoadedInvoiceQuery } from '../lib/search';
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50';
 const panel = 'rounded-xl border border-slate-200 bg-white p-4 [overflow-wrap:anywhere]';
+const reasons = {
+  opening_count: ['Opening count', 'رصيد افتتاحي'],
+  purchase_received: ['Purchase received', 'استلام مشتريات'],
+  sale_dispatched: ['Sale dispatched', 'شحن مبيعات'],
+  transfer_in: ['Transfer in', 'تحويل وارد'],
+  transfer_out: ['Transfer out', 'تحويل صادر'],
+  production_consumed: ['Production input', 'استهلاك إنتاج'],
+  production_output: ['Production output', 'إنتاج تام'],
+  adjustment: ['Adjustment', 'تسوية'],
+  customer_return: ['Customer return', 'مرتجع عميل'],
+  supplier_return: ['Supplier return', 'مرتجع مورد'],
+  transaction_reversal: ['Reversal', 'عكس المعاملة'],
+};
 
 // Use the existing user session, invoice pagination and RLS-scoped download API.
 // Never mount a team editor, upload picker or posting form in this view.
@@ -65,7 +78,7 @@ export default function ReadOnlyWorkspace({
             <button key={label} aria-pressed={stock === Boolean(i)} onClick={() => setStock(Boolean(i))}
               className={button + ' aria-pressed:border-indigo-700 aria-pressed:bg-indigo-700 aria-pressed:text-white'}>{label}</button>)}
         </nav>
-        {stock ? <Stock {...{ organizationId, accessToken, t }} /> : <>
+        {stock ? <Stock {...{ organizationId, accessToken, language, t }} /> : <>
           <input type="search" className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3"
             aria-label={t('Search loaded invoices', 'بحث في الفواتير المحملة')} placeholder={t('Search loaded invoices', 'بحث في الفواتير المحملة')}
             value={query} onChange={e => setQuery(e.target.value)} />
@@ -91,7 +104,7 @@ export default function ReadOnlyWorkspace({
   </main>;
 }
 
-function Stock({ organizationId, accessToken, t }) {
+function Stock({ organizationId, accessToken, language, t }) {
   const [data, setData] = useState(null);
   const [cursor, setCursor] = useState('');
   const [failed, setFailed] = useState(false);
@@ -139,8 +152,8 @@ function Stock({ organizationId, accessToken, t }) {
       {!page ? <p role="status">{t('Loading…', 'جارٍ التحميل…')}</p> : <>
         {!page.movements.length && <p>{t('No movements.', 'لا توجد حركات.')}</p>}
         <ul>{page.movements.map(m => row(m.id, m.item_id, m.location_id, m.quantity_delta,
-          (m.movement_reason === 'transaction_reversal' ? t('Reversal', 'عكس المعاملة') : m.movement_reason.replaceAll('_', ' ')) +
-          ' · ' + new Date(m.created_at).toLocaleString()))}</ul>
+          (Object.hasOwn(reasons, m.movement_reason) ? t(...reasons[m.movement_reason]) : m.movement_reason) +
+          ' · ' + new Date(m.created_at).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-US')))}</ul>
         <div className="flex flex-wrap gap-2">
           {cursor && <button className={button} onClick={() => changePage('')}>{t('Latest', 'الأحدث')}</button>}
           {page.nextCursor && <button className={button} onClick={() => changePage(page.nextCursor)}>{t('Older movements', 'حركات أقدم')}</button>}

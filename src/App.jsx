@@ -166,7 +166,10 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
   const [organizationError, setOrganizationError] = useState('');
   const [organizationLoadError, setOrganizationLoadError] = useState('');
   const [organizationReloadKey, setOrganizationReloadKey] = useState(0);
-  const [readOnly, setReadOnly] = useState(false);
+  const [readOnly, setReadOnly] = useState(null);
+  // A restored session can arrive one render before the membership request.
+  // Do not offer to create a company until that request confirms the mode.
+  const workspacePending = organizationLoading || (readOnly === null && !organizationLoadError);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabaseAuth) {
@@ -210,6 +213,7 @@ function Workspace({ initialId, selectWorkspace, language, setLanguage }) {
 
   const loadOrganizations = async () => {
     if (!session?.access_token) {
+      setReadOnly(null);
       setOrganizations([]);
       setSelectedOrganizationId('');
       setOrganizationLoading(false);
@@ -1108,12 +1112,12 @@ setOrganizationError('');
       {activeApp === 'vault' && (
   <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
-    {!organizationLoading && !organizationLoadError && session?.access_token && (
+    {!workspacePending && !organizationLoadError && session?.access_token && (
       <WorkspaceTeam workspaceId={selectedOrganizationId} accessToken={session.access_token}
         memberships={organizations} t={t} onSelect={selectWorkspace}
         locked={Boolean(ocrBusyDocumentId || invoiceSaving || invoiceDeleting || documentUploadBusy || organizationBusy)} />
     )}
-    {organizationLoading ? (
+    {workspacePending ? (
       <section className="min-h-[50vh] flex flex-col items-center justify-center text-center">
         <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mb-4" />
         <h2 className="text-xl font-semibold text-white">
