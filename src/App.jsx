@@ -924,7 +924,7 @@ setOrganizationError('');
   }, [publicFirms, publicQuery, industryFilter, certFilter, internshipsOnly]);
 
   const handleDownloadCsv = () => {
-    const headers = ['Firm Name', 'Location', 'Industry', 'Materials', 'Monthly Capacity', 'Certifications', 'Open Internships', 'Verified Date'];
+    const headers = ['Firm Name', 'Location', 'Industry', 'Materials', 'Monthly Capacity', 'Certifications', 'Open Internships', 'Profile Status', 'Local Preview Date'];
     const csvCell = (value) => {
       // Neutralize spreadsheet formulas and correctly escape embedded quotes.
       // eslint-disable-next-line no-control-regex -- Intentional: ignore leading control characters before detecting spreadsheet formulas.
@@ -934,14 +934,15 @@ setOrganizationError('');
     const rows = filteredPublicFirms.map((f) => [
       f.firmName, f.location, f.industry, f.materials.join('; '),
       f.monthlyCapacity, f.certifications.join('; '),
-      f.openInternships.join('; '), f.approvalDate || f.verifiedDate || ''
+      f.openInternships.join('; '), f.publicationStatus === 'local-preview' ? 'Local preview (not published)' : 'Sample (fictional)',
+      f.publicationStatus === 'local-preview' ? (f.approvalDate || '') : ''
     ].map(csvCell));
     const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'twinvault_sanitized_supply_chain_index.csv');
+    link.setAttribute('download', 'twinvault_supply_chain_preview.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1808,10 +1809,10 @@ setOrganizationError('');
             <div>
               <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
                 <Globe className="w-6 h-6 text-emerald-600" />
-                Public Supply Chain & Research Index
+                {t('Supply Chain & Research Preview', 'معاينة دليل سلاسل الإمداد والبحث')}
               </h1>
               <p className="text-sm text-slate-600 mt-0.5">
-                Verified OEM capabilities, ESG certifications, and student internships. All financials & factory identities are redacted.
+                {t('Explore fictional sample suppliers and locally previewed capabilities, certifications and internships. Private pricing, buyers and factory identities are excluded.', 'استكشف موردين افتراضيين وقدرات وشهادات وفرص تدريب في المعاينة المحلية. لا تظهر الأسعار الخاصة أو المشترون أو هويات المصانع.')}
               </p>
             </div>
             <button
@@ -1819,7 +1820,7 @@ setOrganizationError('');
               className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition-all cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>{t('Download Sanitized Research Dataset (CSV)', 'تحميل بيانات البحث المنقحة (CSV)')}</span>
+              <span>{t('Download Preview Dataset (CSV)', 'تحميل بيانات المعاينة (CSV)')}</span>
             </button>
           </div>
 
@@ -1834,7 +1835,7 @@ setOrganizationError('');
                 aria-label={t('Search public suppliers', 'ابحث عن الموردين')}
                 value={publicQuery}
                 onChange={(e) => setPublicQuery(e.target.value)}
-                placeholder={t('Search verified suppliers by material, certification, location, or Arabic/English (e.g., قطن, GOTS, Packaging)...', 'ابحث عن الموردين حسب الخامة أو الشهادة أو الموقع بالعربية أو الإنجليزية (مثال: قطن، GOTS، تغليف)...')}
+                placeholder={t('Search preview suppliers by material, certification, location, or Arabic/English (e.g., قطن, GOTS, Packaging)...', 'ابحث عن الموردين حسب الخامة أو الشهادة أو الموقع بالعربية أو الإنجليزية (مثال: قطن، GOTS، تغليف)...')}
                 className="w-full ps-11 pe-10 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
               />
               {publicQuery && (
@@ -1892,7 +1893,7 @@ setOrganizationError('');
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {filteredPublicFirms.length === 0 ? (
               <div className="col-span-full py-12 text-center bg-white border border-slate-200 rounded-2xl text-slate-500">
-                {t('No verified public profiles match your filters.', 'لا توجد ملفات موردين موثقة تطابق عوامل التصفية.')}
+                {t('No sample or local preview profiles match your filters.', 'لا توجد ملفات تجريبية أو معاينات محلية تطابق عوامل التصفية.')}
               </div>
             ) : (
               filteredPublicFirms.map((firm) => (
@@ -1910,13 +1911,13 @@ setOrganizationError('');
                         <p className="text-xs text-slate-500">{firm.location} • {firm.industry}</p>
                       </div>
                       <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
-                        <ShieldCheck className="w-3 h-3" /> {t('Private Data Redacted', 'تم حجب البيانات الخاصة')}
+                        <ShieldCheck className="w-3 h-3" /> {firm.publicationStatus === 'local-preview' ? t('Local preview', 'معاينة محلية') : t('Fictional sample', 'مثال افتراضي')}
                       </span>
                     </div>
 
                     <div>
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                        {t('Verified Material Capabilities', 'قدرات الخامات الموثقة')}
+                        {t('Material Capabilities', 'قدرات الخامات')}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {firm.materials.map((mat, idx) => (
@@ -2226,7 +2227,7 @@ setOrganizationError('');
             <div className="min-h-0 space-y-5 overflow-y-auto p-4 text-sm sm:p-6">
               <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>{t('Public profile: Private factory identities, pricing, and buyer contracts are not displayed.', 'ملف عام: لا تظهر هويات المصانع الخاصة أو الأسعار أو عقود المشترين.')}</span>
+                <span>{selectedFirm.publicationStatus === 'local-preview' ? t('Local preview, not published. Private factory identities, pricing, and buyer contracts are not displayed.', 'معاينة محلية غير منشورة. لا تظهر هويات المصانع الخاصة أو الأسعار أو عقود المشترين.') : t('Fictional sample profile, not a verified supplier.', 'ملف افتراضي تجريبي، وليس مورداً موثقاً.')}</span>
               </div>
 
               <div>
