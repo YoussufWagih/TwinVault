@@ -33,6 +33,10 @@ export async function apiRequest(path, { accessToken, method = 'GET', body, sign
 
   const payload = await response.json().catch(() => null);
   if (!payload) throw new Error(`TwinVault API returned an unexpected response (${response.status}).`);
-  if (!response.ok) throw new Error(formatApiError(payload, response.status));
+  if (!response.ok) {
+    const error = new Error(formatApiError(payload, response.status));
+    error.code = payload.code;
+    throw error;
+  }
   return payload;
 }

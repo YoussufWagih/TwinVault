@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
-import { lineAmount, lineTotal, spendByCurrency } from '../../shared/invoice.js';
+import { lineAmount, lineTotal, spendByCurrency, summarizeInvoiceMaterials } from '../../shared/invoice.js';
 import invoices from '../src/routes/invoices.js';
 import organizations from '../src/routes/organizations.js';
 import inventory from '../src/routes/inventory.js';
@@ -78,6 +78,36 @@ test('reviewed OCR invoice uses the atomic document operation and reports confli
   assert.equal((await post('/invoices', invoice)).status, 409);
 });
 
+test('reviewed scans with no detected date or a long materials summary still save', async () => {
+  const lines = [
+    { description: 'Steel backing plate '.repeat(8).trim(), amount: 210 },
+    { description: 'AA'.repeat(75) + ' 📦', amount: 142 },
+    { description: 'Fixture (2x6m)', amount: 48 },
+  ];
+  const fullSummary = lines.map(line => line.description).join(', ');
+  assert.ok(fullSummary.length > 300);
+  const summary = summarizeInvoiceMaterials(lines);
+  assert.ok(summary.length <= 300);
+  assert.ok(summary.endsWith('…'));
+  assert.equal(summarizeInvoiceMaterials([{ description: 'a'.repeat(298) + '📦x' }]), 'a'.repeat(298) + '…');
+  assert.equal(summarizeInvoiceMaterials([{ description: 'Fixture (2x6m)' }, { description: 'Fixture (2x6m)' }]), 'Fixture (2x6m)');
+  db = { rpc: (_name, args) => ({ single: () => ({ data: args.invoice_data }) }) };
+  for (const invoiceDate of [null, '2025-03-12']) {
+    const response = await post('/invoices', {
+      ...input, sourceDocumentId: id, invoiceDate, unitCost: null,
+      material: summary, netSpend: 400, lineItems: lines,
+    });
+    assert.equal(response.status, 201);
+    const { invoice } = await response.json();
+    assert.equal(invoice.invoice_date, invoiceDate);
+    assert.equal(invoice.currency_code, 'EGP');
+    assert.equal(invoice.unit_cost, null);
+    assert.equal(invoice.material, summary);
+    assert.equal(invoice.net_spend, 400);
+    assert.deepEqual(invoice.line_items, lines);
+  }
+});
+
 test('invoice pagination has a stable sort, one lookahead row and bounded inputs', async () => {
   const order = [];
   let range;
@@ -116,4 +146,54 @@ test('stock view fetches all pages beyond the service row limit', async () => {
   const result = await (await fetch(base + '/inventory/stock?organizationId=' + id)).json();
   assert.equal(result.balances.length, rows.length);
   assert.equal(result.balances.at(-1).quantity, 2.5);
+});
+
+const version = '2026-12-09T20:10:04.123456+00:00';
+const recordID = '00000000-0000-4000-8000-000000000002';
+const editInput = { ...input, updatedAt: version, confirmAdjustedTotal: false,
+  invoiceDate: null, buyerName: null, supplierName: null, factoryName: null,
+  factoryRegion: null, material: null, sku: null, unitCost: null, netSpend: null,
+  marginPercent: null, capacity: null, industry: null, ocrNotes: null, lineItems: [],
+};
+const mutate = (method, body) => fetch(base + '/invoices/' + recordID, {
+  method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+function invoiceMutationDb(result) {
+  const call = { filters: [] };
+  return { call, from(table) { call.table = table; return this; },
+    update(row) { call.row = row; return this; },
+    delete() { call.deleted = true; return this; },
+    eq(column, value) { call.filters.push([column, value]); return this; },
+    select(columns) { call.columns = columns; return this; },
+    maybeSingle() { return result; },
+  };
+}
+
+test('editing checks workspace and exact revision without writing private annotations or creator', async () => {
+  db = invoiceMutationDb({ data: { id: recordID } });
+  assert.equal((await mutate('PATCH', { ...editInput, buyerName: 'Updated' })).status, 200);
+  assert.deepEqual(db.call.filters, [['organization_id', id], ['id', recordID], ['updated_at', version]]);
+  assert.equal(db.call.row.buyer_name, 'Updated');
+  for (const key of ['created_by', 'organization_id', 'private_tags', 'certifications', 'internships']) {
+    assert.equal(Object.hasOwn(db.call.row, key), false);
+  }
+  assert.equal((await mutate('PATCH', { ...editInput, sourceDocumentId: id })).status, 400);
+  assert.equal((await mutate('PATCH', { ...input, updatedAt: version })).status, 400);
+  db = invoiceMutationDb({ data: null });
+  assert.equal((await mutate('PATCH', editInput)).status, 409);
+});
+
+test('invoice deletion preserves document links, and stale or forbidden rows do not report deletion', async () => {
+  const body = { organizationId: id, updatedAt: version };
+  db = invoiceMutationDb({ data: { id: recordID } });
+  const success = await mutate('DELETE', body);
+  assert.deepEqual(await success.json(), { deletedId: recordID });
+  assert.deepEqual(db.call.filters, [['organization_id', id], ['id', recordID], ['updated_at', version]]);
+  db = invoiceMutationDb({ error: { code: '23503' } });
+  const linked = await mutate('DELETE', body);
+  assert.equal(linked.status, 409);
+  assert.match((await linked.json()).error, /linked source/);
+  db = invoiceMutationDb({ data: null });
+  assert.equal((await mutate('DELETE', body)).status, 409);
+  assert.equal((await mutate('DELETE', { organizationId: id })).status, 400);
 });

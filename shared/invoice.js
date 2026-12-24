@@ -49,3 +49,19 @@ export function localDate() {
   return [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'),
     String(today.getDate()).padStart(2, '0')].join('-');
 }
+
+export const INVOICE_MATERIAL_LIMIT = 300;
+
+// Keep the search summary within the invoice field limit without changing the
+// detailed lines. Do not split a Unicode code point at the truncation boundary.
+export function summarizeInvoiceMaterials(items, fallback = '') {
+  const names = [...new Set(items.map(item => String(item.description ?? '').trim()).filter(Boolean))];
+  const summary = names.length ? names.join(', ') : String(fallback ?? '').trim();
+  if (summary.length <= INVOICE_MATERIAL_LIMIT) return summary;
+  let preview = '';
+  for (const character of summary) {
+    if (preview.length + character.length >= INVOICE_MATERIAL_LIMIT) break;
+    preview += character;
+  }
+  return preview.trimEnd() + '…';
+}
